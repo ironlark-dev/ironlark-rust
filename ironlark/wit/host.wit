@@ -310,7 +310,8 @@ interface entity {
   /// is per mod and additive, and it routes nothing: an event reaches the mod
   /// that declared the archetype, and the id only travels with it. A mod may
   /// give an id to a body it spawned itself, as the bundled `freeroam` does;
-  /// map content never takes one.
+  /// map content never takes one. An id is names joined by `/` or `:`, each
+  /// spelled as a declared name is; any other id is refused.
   set-id: async func(entity: borrow<handle>, id: string) -> result<_, error>;
 
   /// Resolve an id or `/`-prefix to entities, within the caller's own ids.

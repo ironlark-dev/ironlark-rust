@@ -123,7 +123,7 @@ fn mint<'a>(manifest: &LitStr, kind: &str, names: &'a [String]) -> syn::Result<V
                 manifest.span(),
                 format!(
                     "no Rust name reaches the {kind} `{name}`; a declared name holds lowercase \
-                     letters, digits and `-`, so rename it in {}",
+                     letters and digits with single `-` between them, so rename it in {}",
                     manifest.value()
                 ),
             )
@@ -151,10 +151,9 @@ fn rust_name(name: &str) -> Option<Ident> {
     let mut reached = String::with_capacity(name.len() + 1);
     for part in name.split('-') {
         let mut characters = part.chars();
-        if let Some(first) = characters.next() {
-            reached.extend(first.to_uppercase());
-            reached.extend(characters);
-        }
+        let first = characters.next()?;
+        reached.extend(first.to_uppercase());
+        reached.extend(characters);
     }
     if reached.starts_with(|c: char| c.is_ascii_digit()) {
         reached.insert(0, '_');
@@ -217,6 +216,13 @@ mod tests {
                 panic!("{declared} reaches {item}");
             };
             assert_eq!(reached.to_string(), item);
+        }
+    }
+
+    #[test]
+    fn a_name_with_an_empty_part_reaches_nothing() {
+        for declared in ["slam-", "-slam", "use--door"] {
+            assert!(rust_name(declared).is_none(), "{declared} reached a name");
         }
     }
 }
