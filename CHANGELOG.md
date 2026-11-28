@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.2.1](https://github.com/ironlark-dev/ironlark-rust/compare/v0.2.0...v0.2.1) - 2026-11-28
+
+### Fixed
+
+- a declared name with an empty part reaches no Rust name, and set_id says the id rule
+
 ## [0.2.0](https://github.com/ironlark-dev/ironlark-rust/compare/v0.1.0...v0.2.0) - 2026-11-26
 
 ### Added
