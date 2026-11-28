@@ -1045,14 +1045,10 @@ impl Entity {
     /// it.
     ///
     /// An id a different live entity already holds also refuses, so the mapping
-    /// from id to entity stays one to one. Both read as
-    /// [`Other`](crate::ErrorKind::Other).
-    ///
-    /// What does NOT refuse is the spelling. Everywhere else a name is declared,
-    /// the manifest parser insists on a charset. Here nothing checks, so an id
-    /// with capitals or underscores is accepted and then cannot be spelled in a
-    /// manifest. Spell each segment of an id the way a declared name is spelled
-    /// — lowercase ASCII letters, digits and `-` — and it will never come up.
+    /// from id to entity stays one to one. So does an id spelled any other way
+    /// than names joined by `/` or `:`, each spelled as a declared name is:
+    /// lowercase ASCII letters and digits, with single `-` between words. All
+    /// three read as [`Other`](crate::ErrorKind::Other).
     pub async fn set_id(&self, id: &str) -> Result<()> {
         self.set_id_at_target(id).await
     }
