@@ -1,273 +1,103 @@
-//! The attribute over `fixture/`: what one written block becomes, and what a
-//! manifest and a block that disagree are told.
-
-use super::expand;
+use super::section::section;
+use super::{expand_client, expand_server};
 use proc_macro2::TokenStream;
 use quote::quote;
 
-/// The client half of the fixture mod: one engine hook, one of the mod's own.
-fn client(body: TokenStream) -> String {
-    expand(quote!("fixture/mod.toml"), body).to_string()
-}
-
-fn server(body: TokenStream) -> String {
-    expand(quote!("fixture/mod.toml"), body).to_string()
+fn client(names: TokenStream) -> String {
+    expand_client(quote!("fixture/mod.toml"; #names)).to_string()
 }
 
 #[test]
-fn one_of_the_mods_own_hooks_is_lifted_out_of_the_trait_impl() {
-    let said = client(quote! {
-        impl ClientMod for Door {
-            async fn init() {}
-            async fn use_door(ctx: Context, edge: InputEdge) {}
-            async fn latch(ctx: Context, edge: InputEdge) {}
-        }
-    });
-    assert!(
-        said.contains("impl ClientMod for Door { async fn init"),
-        "the trait impl keeps what the trait declares, in: {said}"
-    );
-    assert!(
-        said.contains("impl Door { async fn use_door"),
-        "the mod's own hook is lifted into an inherent impl, in: {said}"
-    );
-    assert!(
-        !said.contains("compile_error !"),
-        "the fixture and this block agree, in: {said}"
-    );
+fn the_input_hooks_get_their_numbers_in_the_sequence_of_their_names() {
+    let said = client(quote!(init, use_door, latch));
+    let at = |text: &str| said.find(text);
+    let sequence = [
+        at("0u32 =>"),
+        at("start (latch"),
+        at("1u32 =>"),
+        at("start (use_door"),
+    ];
+    assert!(sequence.iter().all(Option::is_some), "in: {said}");
+    assert!(sequence.is_sorted(), "in: {said}");
 }
 
 #[test]
-fn the_dispatch_numbers_by_the_order_the_manifest_writes() {
-    let said = client(quote! {
-        impl ClientMod for Door {
-            async fn use_door(ctx: Context, edge: InputEdge) {}
-            async fn latch(ctx: Context, edge: InputEdge) {}
-        }
-    });
-    assert!(
-        said.contains("async fn on_input"),
-        "the input rule's dispatch is minted, in: {said}"
-    );
-    assert!(
-        said.contains("0u32 => Self :: use_door (ctx , edge) . await"),
-        "the first hook the manifest writes is nought, in: {said}"
-    );
-    assert!(
-        said.contains("1u32 => Self :: latch (ctx , edge) . await"),
-        "the second is one, in: {said}"
-    );
-    assert!(
-        said.contains("unrouted => :: ironlark :: protocol :: unrouted_hook (unrouted)"),
-        "a number no arm claims is reported, in: {said}"
-    );
+fn an_input_hook_that_the_list_does_not_name_gets_no_code() {
+    let said = client(quote!(init, use_door));
+    assert!(!said.contains("compile_error"), "in: {said}");
+    assert!(said.contains("0u32 => { }"), "in: {said}");
 }
 
 #[test]
-fn a_half_with_no_hook_of_its_own_mints_no_dispatch() {
-    let said = server(quote! {
-        impl ServerMod for Door {
-            async fn init() {}
-            async fn on_tick(ctx: Context, dt: f32) {}
-        }
-    });
-    assert!(
-        !said.contains("on_input"),
-        "nothing arrives at a half that declares no hook of its own, in: {said}"
-    );
-    assert!(
-        !said.contains("impl Door"),
-        "nothing is lifted, so there is no inherent impl, in: {said}"
-    );
-}
-
-#[test]
-fn an_engine_hook_the_section_does_not_name_refuses() {
-    let said = server(quote! {
-        impl ServerMod for Door {
-            async fn on_tick(ctx: Context, dt: f32) {}
-            async fn on_join(ctx: Context, player: Player) {}
-        }
-    });
-    assert!(
-        said.contains("compile_error !") && said.contains("does not name it"),
-        "the block promises more than the manifest, in: {said}"
-    );
-}
-
-#[test]
-fn an_engine_hook_the_section_names_and_the_block_omits_refuses() {
-    let said = server(quote! {
-        impl ServerMod for Door {
-            async fn init() {}
-        }
-    });
-    assert!(
-        said.contains("compile_error !") && said.contains("does not implement it"),
-        "the manifest promises more than the block, in: {said}"
-    );
-}
-
-#[test]
-fn a_function_neither_side_declares_refuses_naming_both_sets() {
-    let said = client(quote! {
-        impl ClientMod for Door {
-            async fn use_door(ctx: Context, edge: InputEdge) {}
-            async fn latch(ctx: Context, edge: InputEdge) {}
-            async fn slam(ctx: Context, edge: InputEdge) {}
-        }
-    });
-    assert!(said.contains("compile_error !"), "in: {said}");
-    for held in ["neither a hook of", "on_tick", "default-bindings"] {
-        assert!(said.contains(held), "{held} is said, in: {said}");
+fn a_name_that_is_not_a_hook_or_a_name_two_times_is_refused_naming_it() {
+    for (said, refusal) in [
+        (
+            expand_server(quote!(init, on_jion)).to_string(),
+            "`on_jion` is not a hook of a server half. The hooks are `init`, `on_join`, \
+             `on_leave`, `on_tick`, `on_interact`, `on_contact`, `on_control_changed`",
+        ),
+        (
+            client(quote!(init, slam)),
+            "`slam` is not a hook of a client half. The hooks are `init`, `on_tick`, and the \
+             input hooks of [declares.client] in fixture/mod.toml: `latch`, `use_door`",
+        ),
+        (
+            expand_server(quote!(on_tick, on_tick)).to_string(),
+            "`on_tick` is in the list two times",
+        ),
+    ] {
+        assert!(said.contains(refusal), "in: {said}");
     }
 }
 
 #[test]
-fn one_of_the_mods_own_hooks_declared_and_not_implemented_refuses() {
-    let said = client(quote! {
-        impl ClientMod for Door {
-            async fn use_door(ctx: Context, edge: InputEdge) {}
-        }
-    });
+fn the_section_holds_the_hooks_of_the_contract_and_no_input_hook() {
+    let said = client(quote!(on_tick, use_door));
     assert!(
-        said.contains("compile_error !") && said.contains("declares the hook `latch`"),
+        said.contains("[u8 ; 11usize] = [1u8 , 1u8 , 0u8 , 7u8 , 111u8 , 110u8 , 95u8 , 116u8 , 105u8 , 99u8 , 107u8]"),
         "in: {said}"
     );
 }
 
-#[test]
-fn an_impl_of_something_else_refuses() {
-    let said = client(quote! {
-        impl Door {
-            async fn init() {}
-        }
-    });
-    assert!(
-        said.contains("compile_error !") && said.contains("not on an inherent impl"),
-        "in: {said}"
-    );
+fn section_bytes(names: &[&str]) -> syn::Result<Vec<u8>> {
+    let item: syn::ItemStatic = syn::parse2(section(names)?)?;
+    let syn::Expr::Array(array) = *item.expr else {
+        return Err(syn::Error::new_spanned(
+            item.expr,
+            "the section is not an array",
+        ));
+    };
+    array
+        .elems
+        .iter()
+        .map(|byte| match byte {
+            syn::Expr::Lit(syn::ExprLit {
+                lit: syn::Lit::Int(number),
+                ..
+            }) => number.base10_parse::<u8>(),
+            other => Err(syn::Error::new_spanned(other, "not a byte")),
+        })
+        .collect()
 }
 
 #[test]
-fn a_missing_path_refuses() {
-    let said = expand(
-        TokenStream::new(),
-        quote! {
-            impl ClientMod for Door {}
-        },
-    )
-    .to_string();
-    assert!(
-        said.contains("compile_error !") && said.contains("takes the manifest path"),
-        "in: {said}"
-    );
+fn the_section_has_the_form_that_the_engine_reads() -> syn::Result<()> {
+    let longest = "n".repeat(255);
+    let one = [&[1, 1, 0, 7][..], b"on_tick"].concat();
+    let one_longest = [&[1, 1, 0, 255][..], longest.as_bytes()].concat();
+    for (names, bytes) in [
+        (Vec::new(), vec![1, 0, 0]),
+        (vec!["on_tick"], one),
+        (vec![longest.as_str()], one_longest),
+    ] {
+        assert_eq!(section_bytes(&names)?, bytes, "{names:?}");
+    }
+    Ok(())
 }
 
 #[test]
-fn a_half_with_no_section_refuses() {
-    let said = expand(
-        quote!("fixture/one-half.toml"),
-        quote! {
-            impl ClientMod for Door {}
-        },
-    )
-    .to_string();
-    assert!(
-        said.contains("compile_error !") && said.contains("has no [declares.client] section"),
-        "in: {said}"
-    );
-}
-
-#[test]
-fn a_manifest_still_declaring_communication_refuses() {
-    let said = expand(
-        quote!("fixture/moved-keys.toml"),
-        quote! {
-            impl ServerMod for Door {}
-        },
-    )
-    .to_string();
-    assert!(
-        said.contains("compile_error !") && said.contains("`channels` no longer declares"),
-        "in: {said}"
-    );
-}
-
-#[test]
-fn init_named_in_a_hook_list_refuses() {
-    let said = expand(
-        quote!("fixture/init-listed.toml"),
-        quote! {
-            impl ServerMod for Door {
-                async fn init() {}
-            }
-        },
-    )
-    .to_string();
-    assert!(
-        said.contains("compile_error !") && said.contains("is not declared anywhere"),
-        "in: {said}"
-    );
-}
-
-#[test]
-fn a_hook_of_the_mods_own_on_the_server_half_refuses() {
-    let said = expand(
-        quote!("fixture/server-input.toml"),
-        quote! {
-            impl ServerMod for Door {
-                async fn use_door(ctx: Context, edge: InputEdge) {}
-            }
-        },
-    )
-    .to_string();
-    assert!(
-        said.contains("compile_error !") && said.contains("is not served on this half"),
-        "in: {said}"
-    );
-}
-
-#[test]
-fn a_field_no_hook_carries_refuses() {
-    let said = expand(
-        quote!("fixture/unknown-field.toml"),
-        quote! {
-            impl ClientMod for Door {}
-        },
-    )
-    .to_string();
-    assert!(
-        said.contains("compile_error !") && said.contains("`every` is no field of a hook"),
-        "in: {said}"
-    );
-}
-
-/// The manifest the crate's own documentation examples declare against.
-#[test]
-fn the_doctest_manifest_carries_both_halves() {
-    let path = quote!("../ironlark/doctest/mod.toml");
-    let server = expand(
-        path.clone(),
-        quote! {
-            impl ServerMod for Door {
-                async fn init() {}
-                async fn on_tick(ctx: Context, dt: f32) {}
-            }
-        },
-    )
-    .to_string();
-    assert!(!server.contains("compile_error !"), "in: {server}");
-
-    let client = expand(
-        path,
-        quote! {
-            impl ClientMod for Door {
-                async fn use_door(ctx: Context, edge: InputEdge) {}
-            }
-        },
-    )
-    .to_string();
-    assert!(!client.contains("compile_error !"), "in: {client}");
-    assert!(client.contains("0u32 => Self :: use_door"), "in: {client}");
+fn a_half_with_no_init_in_the_list_starts_no_function_of_the_author_at_init() {
+    let said = expand_server(quote!(on_tick)).to_string();
+    assert!(!said.contains("async fn init"), "in: {said}");
+    assert!(said.contains("async fn on_tick"), "in: {said}");
 }

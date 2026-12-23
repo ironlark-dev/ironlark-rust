@@ -1,0 +1,85 @@
+# Manifests with a state machine that operates only in a state of a different machine. Each has the answer that the SDK and the engine give.
+
+[[case]]
+answer = "accepted"
+manifest = '''
+[mod]
+version = "0.1.0"
+
+[[declares.state-machine]]
+id = "movement"
+states = ["still", "airborne"]
+starts-in = "still"
+transitions = [{ from = ["still"], to = ["airborne"] }, { from = ["airborne"], to = ["still"] }]
+
+[[declares.state-machine]]
+id = "air"
+inside.state-machine = "movement"
+inside.state = "airborne"
+states = ["rising", "descending"]
+starts-in = "descending"
+transitions = [{ from = ["descending"], to = ["rising"] }, { from = ["rising"], to = ["descending"] }]
+'''
+
+[[case]]
+answer = "refused"
+manifest = '''
+[mod]
+version = "0.1.0"
+
+[[declares.state-machine]]
+id = "movement"
+states = ["still", "airborne"]
+starts-in = "still"
+transitions = [{ from = ["still"], to = ["airborne"] }, { from = ["airborne"], to = ["still"] }]
+
+[[declares.state-machine]]
+id = "air"
+only-in.state-machine = "movement"
+only-in.state = "airborne"
+states = ["rising", "descending"]
+starts-in = "descending"
+transitions = [{ from = ["descending"], to = ["rising"] }, { from = ["rising"], to = ["descending"] }]
+'''
+
+[[case]]
+answer = "refused"
+manifest = '''
+[mod]
+version = "0.1.0"
+
+[[declares.state-machine]]
+id = "movement"
+states = ["still", "airborne"]
+starts-in = "still"
+transitions = [{ from = ["still"], to = ["airborne"] }, { from = ["airborne"], to = ["still"] }]
+
+[[declares.state-machine]]
+id = "air"
+inside.machine = "movement"
+inside.state = "airborne"
+states = ["rising", "descending"]
+starts-in = "descending"
+transitions = [{ from = ["descending"], to = ["rising"] }, { from = ["rising"], to = ["descending"] }]
+'''
+
+[[case]]
+answer = "refused"
+manifest = '''
+[mod]
+version = "0.1.0"
+
+[[declares.state-machine]]
+id = "movement"
+states = ["still", "airborne"]
+starts-in = "still"
+transitions = [{ from = ["still"], to = ["airborne"] }, { from = ["airborne"], to = ["still"] }]
+
+[[declares.state-machine]]
+id = "air"
+inside.state-machine = "movement"
+inside.in-state = "airborne"
+states = ["rising", "descending"]
+starts-in = "descending"
+transitions = [{ from = ["descending"], to = ["rising"] }, { from = ["rising"], to = ["descending"] }]
+'''

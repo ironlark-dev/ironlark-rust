@@ -1,0 +1,116 @@
+# accepted
+[mod]
+version = "0.1.0"
+description = "Every form of the manifest, once."
+roles = ["gamemode"]
+body-permissions = ["label"]
+
+[[needs]]
+mod = "ironlark:std"
+version = "^0.1"
+
+[[declares.sound]]
+id = "engine-hum"
+file.path = "sounds/engine-hum.ogg"
+
+[[declares.rig-spec]]
+id = "gunboat"
+file.path = "gunboat-rig.glb"
+required-bones = ["hull"]
+bones-touching-ground = ["keel"]
+
+[[declares.bone-map]]
+id = "boat-export"
+rig-spec = "gunboat"
+bones = [
+  { bone = "hull", original = "Body" },
+]
+
+[[declares.bone-map]]
+id = "boat-export-2"
+bone-map = "boat-export"
+bones = [
+  { bone = "turret", original = "Turret_Ring" },
+]
+
+[[declares.model]]
+id = "patrol-boat"
+file.path = "patrol-boat.glb"
+rig-spec = "gunboat"
+bones = [
+  { bone = "barrel", original = "Gun_Barrel" },
+]
+bone-shapes = [
+  { bone = "turret", radius = 0.4 },
+]
+springs = [
+  { chains = ["Antenna_1"], stiffness = 160.0, air-drag = 3.0, radius = 0.02, limit = 25.0 },
+  { chains = ["Pennant_1", "Pennant_2"], stiffness = 14.0, damping = 6.0, air-drag = 2.3, gravity-factor = 0.5, limit.back = 40.0, limit.front = 4.0, limit.right = 18.0, limit.left = 18.0, limit.down = 80.0, limit.up = 10.0 },
+]
+
+[[declares.model]]
+id = "river-boat-2"
+file.path = "river-boat.glb"
+bone-map = "boat-export-2"
+
+[[declares.animation]]
+id = "turret-sweeping"
+file.path = "gunboat-rig.glb"
+file.animation = "Sweep"
+rig-spec = "gunboat"
+velocity-forward = 1.5
+
+[[declares.state-machine]]
+id = "turret"
+states = ["resting", "sweeping"]
+starts-in = "resting"
+transitions = [
+  { from = ["resting"], to = ["sweeping"] },
+  { from = ["sweeping"], to = ["resting"] },
+]
+
+[[declares.archetype]]
+id = "patrol-boat"
+model = "patrol-boat"
+shape.kind = "capsule"
+shape.radius = 0.5
+shape.height = 3.0
+replication = "high-frequency"
+state-machines = ["turret"]
+state-animations = [
+  { states = ["sweeping"], animations = ["turret-sweeping"], at-end = "loop" },
+]
+ground.speed = 6.0
+ground.acceleration = 3.0
+ground.braking = 5.0
+ground.turn-speed = 45.0
+ground.jump-height = 0.0
+ground.step-height = 0.1
+ground.slope-limit = 20.0
+ground.backward-factor = 0.5
+ground.sideways-factor = 0.0
+ground.moving-above = 0.5
+ground.still-below = 0.25
+held-inputs = [
+  { input = "ironlark:std/hook/sprint", to = "sweeping" },
+  { input = "ironlark:std/hook/walk" },
+]
+state-factors = [
+  { states = ["sweeping"], turn-speed = 0.5, height = 0.8 },
+]
+
+[[declares.archetype]]
+id = "buoy"
+shape.kind = "cylinder"
+shape.radius = 0.4
+shape.height = 1.2
+material.color = "#d04020"
+visible = true
+solid = false
+contact = true
+
+[declares.client]
+input-hooks = [
+  { id = "fire-turret", default-bindings = ["mouse:left"] },
+  { id = "inspect-hull" },
+]

@@ -34,7 +34,7 @@ pub(crate) fn record_play(sound: SoundId, bus: SoundBus, volume: Option<f32>) {
 /// use ironlark::server::prelude::*;
 /// use ironlark::testing::{block_on, take_plays};
 ///
-/// // `audio`, `resolve`, `SoundBus` and `SoundId` are all that prelude's.
+/// // `audio`, `resolve`, `SoundBus` and `SoundId` come from that `prelude`.
 /// async fn alarm(sound: SoundId) {
 ///     if let Err(e) = audio::play(sound, SoundBus::Effects).volume(0.5).await {
 ///         log::warn!("the alarm did not sound: {e}");

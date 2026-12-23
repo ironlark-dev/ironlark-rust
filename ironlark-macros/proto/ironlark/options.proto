@@ -25,6 +25,16 @@ extend google.protobuf.MessageOptions {
   Audience signal = 50000;
 }
 
+// An entity in a message: the number the session minted, the same on every peer.
+message Entity {
+  uint64 number = 1;
+}
+
+// A player in a message: the number of the player in the session, the same on each peer.
+message SessionId {
+  uint64 number = 1;
+}
+
 // Lowercase deliberately: the message exists only to namespace the transit
 // extensions, so an author writes option (ironlark.transit.keep) = NEWEST;
 // with the whole name inside the parentheses.

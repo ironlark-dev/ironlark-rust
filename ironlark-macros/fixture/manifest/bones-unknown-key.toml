@@ -1,0 +1,11 @@
+# refused: `name`
+[mod]
+version = "0.1.0"
+[[declares.rig-spec]]
+id = "hinge"
+file.path = "hinge.glb"
+
+[[declares.bone-map]]
+id = "door-export"
+rig-spec = "hinge"
+bones = [ { bone = "leaf", name = "Leaf" } ]

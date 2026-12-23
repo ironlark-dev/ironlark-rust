@@ -1,118 +1,142 @@
-//! Which half an impl block is, and what that half's hooks may be.
+//! The two halves, and the hooks of the contract that each half can have.
 
-use super::declared::{Half, Rule};
-use crate::manifest::Manifest;
-use proc_macro2::Ident;
-use quote::format_ident;
-use syn::ItemImpl;
-use syn::spanned::Spanned;
+use proc_macro2::TokenStream;
+use quote::quote;
 
-/// The hooks the engine invokes on a server half. `init` is absent because it
-/// is never declared, and the exports that arrive under a declared name are
-/// absent because they are answered on the payload type instead.
-const SERVER: &[&str] = &[
-    "on_join",
-    "on_leave",
-    "on_tick",
-    "on_interact",
-    "on_contact",
-];
-
-/// The client half's, which is the step and nothing else.
-const CLIENT: &[&str] = &["on_tick"];
-
-/// The half a block implements.
+/// The half that a `hooks!` line is in.
 #[derive(Clone, Copy)]
 pub(crate) enum Realm {
     Server,
     Client,
 }
 
-impl Realm {
-    /// Reads the half off the trait the block implements.
-    pub(crate) fn of(block: &ItemImpl) -> syn::Result<Self> {
-        let Some((negative, path, _)) = &block.trait_ else {
-            return Err(syn::Error::new(
-                block.self_ty.span(),
-                "#[ironlark::hooks] goes on an impl of `ServerMod` or `ClientMod`, \
-                 not on an inherent impl",
-            ));
-        };
-        if let Some(negative) = negative {
-            return Err(syn::Error::new(
-                negative.span(),
-                "a negative impl declares no hooks",
-            ));
-        }
-        let Some(last) = path.segments.last() else {
-            return Err(syn::Error::new(
-                path.span(),
-                "expected `ServerMod` or `ClientMod`",
-            ));
-        };
-        match last.ident.to_string().as_str() {
-            "ServerMod" => Ok(Self::Server),
-            "ClientMod" => Ok(Self::Client),
-            other => Err(syn::Error::new(
-                last.ident.span(),
-                format!(
-                    "`{other}` has no hooks; this attribute goes on an impl of `ServerMod` or \
-                     `ClientMod`"
-                ),
-            )),
-        }
-    }
+/// One hook of the contract: its name and its inputs.
+pub(crate) struct ContractHook {
+    pub(crate) name: &'static str,
+    pub(crate) inputs: &'static [Input],
+}
 
-    pub(crate) fn trait_name(self) -> &'static str {
+/// One input of a hook: its name and its type.
+pub(crate) struct Input {
+    pub(crate) name: &'static str,
+    pub(crate) kind: Kind,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum Kind {
+    Context,
+    Player,
+    LeaveReason,
+    Number,
+    Entity,
+    Vec3,
+    PhysicsObject,
+    ContactEdge,
+    OptionalEntity,
+    InputEdge,
+}
+
+impl Kind {
+    pub(crate) fn tokens(self) -> TokenStream {
         match self {
-            Self::Server => "ServerMod",
-            Self::Client => "ClientMod",
+            Self::Context => quote!(::ironlark::Context),
+            Self::Player => quote!(::ironlark::server::Player),
+            Self::LeaveReason => quote!(::ironlark::server::LeaveReason),
+            Self::Number => quote!(f32),
+            Self::Entity => quote!(::ironlark::Entity),
+            Self::Vec3 => quote!(::ironlark::Vec3),
+            Self::PhysicsObject => quote!(::ironlark::PhysicsObject),
+            Self::ContactEdge => quote!(::ironlark::server::ContactEdge),
+            Self::OptionalEntity => quote!(::core::option::Option<::ironlark::Entity>),
+            Self::InputEdge => quote!(::ironlark::client::InputEdge),
         }
     }
+}
 
-    pub(crate) fn engine_hooks(self) -> &'static [&'static str] {
+const fn input(name: &'static str, kind: Kind) -> Input {
+    Input { name, kind }
+}
+
+const fn hook(name: &'static str, inputs: &'static [Input]) -> ContractHook {
+    ContractHook { name, inputs }
+}
+
+const CTX: Input = input("ctx", Kind::Context);
+const PLAYER: Input = input("player", Kind::Player);
+const DT: Input = input("dt", Kind::Number);
+
+const SERVER: &[ContractHook] = &[
+    hook("init", &[]),
+    hook("on_join", &[CTX, PLAYER]),
+    hook(
+        "on_leave",
+        &[CTX, PLAYER, input("reason", Kind::LeaveReason)],
+    ),
+    hook("on_tick", &[CTX, DT]),
+    hook(
+        "on_interact",
+        &[
+            CTX,
+            PLAYER,
+            input("entity", Kind::Entity),
+            input("hit_point", Kind::Vec3),
+            input("distance", Kind::Number),
+        ],
+    ),
+    hook(
+        "on_contact",
+        &[
+            CTX,
+            input("entity", Kind::Entity),
+            input("other", Kind::PhysicsObject),
+            input("point", Kind::Vec3),
+            input("edge", Kind::ContactEdge),
+        ],
+    ),
+    hook(
+        "on_control_changed",
+        &[
+            CTX,
+            PLAYER,
+            input("previous", Kind::OptionalEntity),
+            input("current", Kind::OptionalEntity),
+        ],
+    ),
+];
+
+const CLIENT: &[ContractHook] = &[hook("init", &[]), hook("on_tick", &[CTX, DT])];
+
+/// The inputs of an input hook of the client half.
+pub(crate) const INPUT_HOOK: &[Input] = &[CTX, input("edge", Kind::InputEdge)];
+
+impl Realm {
+    pub(crate) fn contract(self) -> &'static [ContractHook] {
         match self {
             Self::Server => SERVER,
             Self::Client => CLIENT,
         }
     }
 
-    /// The `[declares.<half>]` section this half's hooks are listed under.
+    pub(crate) fn hook(self, name: &str) -> Option<&'static ContractHook> {
+        self.contract().iter().find(|hook| hook.name == name)
+    }
+
+    /// The word in `ironlark::<half>::hooks!` and in `[declares.<half>]`.
     pub(crate) fn section(self) -> &'static str {
         match self {
             Self::Server => "server",
             Self::Client => "client",
         }
     }
-
-    /// That section, as the manifest read it.
-    pub(crate) fn half_of(self, manifest: &Manifest) -> Option<&Half> {
-        match self {
-            Self::Server => manifest.server.as_ref(),
-            Self::Client => manifest.client.as_ref(),
-        }
-    }
-
-    /// Whether this half is entered for a rule, which is what says the rule's
-    /// dispatch export exists in its world.
-    pub(crate) fn serves(self, rule: Rule) -> bool {
-        matches!(
-            (self, rule),
-            (Self::Client, Rule::Input) | (_, Rule::Engine)
-        )
-    }
-
-    /// The constant holding the manifest's text, so an edit to the hook list
-    /// re-runs this half's check.
-    pub(crate) fn tracked(self) -> Ident {
-        match self {
-            Self::Server => format_ident!("__IRONLARK_SERVER_HOOKS_TRACKED"),
-            Self::Client => format_ident!("__IRONLARK_CLIENT_HOOKS_TRACKED"),
-        }
-    }
 }
 
-/// A list of names as a refusal spells one.
+/// The hook names of the contract that a server half can have. An input hook of the client half
+/// must not have one of these names.
+pub(crate) fn server_names() -> impl Iterator<Item = &'static str> {
+    SERVER.iter().map(|hook| hook.name)
+}
+
+/// A list of names for an error message.
 pub(crate) fn named<'a>(names: impl Iterator<Item = &'a str>) -> String {
     let mut said = String::new();
     for name in names {

@@ -1,0 +1,6 @@
+[mod]
+version = "0.1.0"
+
+[[declares.animation]]
+id = 5
+file.path = "walking.glb"

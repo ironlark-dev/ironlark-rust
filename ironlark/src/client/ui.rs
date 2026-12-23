@@ -1,92 +1,73 @@
-//! What this player sees on top of the world.
+//! The text that this player sees on the screen, above the world.
 //!
-//! The overlay panel the host paints over the running game, and a mod's one
-//! line of it. The host keeps one line per client half, keyed by the mod
-//! that wrote it, so a mod writes its own line and can neither read nor
-//! erase anybody else's.
+//! The host shows one panel above the world. Each client half has one line in
+//! it, and the key of the line is the mod that wrote it. Thus a mod writes its
+//! line, and it cannot read or remove the line of a different mod.
 //!
-//! [`set_overlay_text`] is the settled surface. The host owns no widget
-//! library and grows no interface for a mod to fill, because presentation
-//! belongs to mods. A richer surface arrives as scenes a mod owns rather
-//! than as host chrome a mod fills in.
+//! [`set_overlay_text`] is the full function. The host gives no other controls on the
+//! screen, because the mods make them. A mod that must show more uses its
+//! scenes, not an interface of the host.
 //!
 //! ```
-//! // The prelude mints ClientMod, Context, InputEdge and the ui module.
+//! // This line imports `Context`, `InputEdge` and `ui`.
 //! use ironlark::client::prelude::*;
 //!
-//! // One line, this mod's own. Writing it again replaces it, and writing
-//! // an empty string clears it.
-//! async fn pressed(_ctx: Context, edge: InputEdge) {
+//! // This mod has one line. When you write it again, the new text replaces it.
+//! // When you write an empty text, the line is removed.
+//! async fn pushed(_ctx: Context, edge: InputEdge) {
 //!     match edge {
-//!         InputEdge::Pressed => ui::set_overlay_text("the door is opening"),
-//!         InputEdge::Released => ui::set_overlay_text(""),
+//!         InputEdge::Pressed => ui::set_overlay_text("the door opens"),
+//!         InputEdge::Released | InputEdge::Interrupted => ui::set_overlay_text(""),
 //!     }
 //! }
 //! ```
 
-/// Writes this mod's line of the on-screen overlay, on this machine.
+/// Writes the line of this mod on the screen of this machine.
 ///
-/// The host keeps one line per client half, keyed by the mod that wrote it, and
-/// paints them in one panel, joined in mod-id order. A write replaces only the
-/// caller's line, so two mods that have never heard of each other cannot erase
-/// one another, and where a line sits does not depend on who wrote first.
-/// Passing an empty string drops this mod's line out of the panel altogether,
-/// and so does the mod's client half going away.
+/// The host keeps one line for each client half, and the key of the line is
+/// the mod that wrote it. It shows the lines in one panel, in the sequence of
+/// the mod names. A new text replaces only the line of the mod that writes it.
+/// Thus two mods cannot remove the lines of each other, and the position of a
+/// line does not change with the sequence of the writes. An empty text removes
+/// the line of the mod. When the client half of the mod stops, its line goes
+/// out of the panel too.
 ///
-/// A mod owns its line and rewrites it whole. Nothing appends to a line and
-/// nothing edits part of one, so a mod showing a value that changes restates
-/// the whole sentence each time the value does.
+/// A mod writes its full line each time. No function adds text to a line or
+/// changes a part of it. Thus a mod that shows a value writes the full text
+/// again when the value changes.
 ///
-/// Text past 128 characters is cut, counted in characters rather than bytes so
-/// the cut cannot split a code point, and the caller is not told. There is
-/// nothing else: no styling, no layout, no placement a mod chooses, no second
-/// line and no region. The panel belongs to the host.
+/// The host keeps a maximum of 128 letters and removes the remaining letters.
+/// It does not tell the mod. The panel has no styles, no position that a mod
+/// selects, no second line and no area.
 ///
-/// Client realm, because an overlay is one machine's screen. A server mod that
-/// wants every player told something raises with
-/// [`server::signal`](crate::server::signal) and lets each client half write its
-/// own line from what arrives.
+/// Only the client half has this function, because the screen is on one
+/// machine. To tell a text to each player, a server mod sends a signal with
+/// [`server::SendSignal::send`](crate::server::SendSignal::send), and each
+/// client half writes its line from the signal.
 ///
-/// It returns nothing and cannot refuse. The text is handed to the host's own
-/// frame loop, which paints it, and there is nothing to wait for. Built for the
-/// machine you develop on, the body is empty and records nothing, so a test can
-/// neither read back what a half wrote nor tell a write from silence. Assert on
-/// the value the half computed instead, before it is handed over.
+/// It gives no result and no error. The host shows the text in its next
+/// frame. Out of the engine the function does not operate and keeps no record.
+/// Thus a test cannot read the text. Examine the value that the mod calculates
+/// before the mod gives it to this function.
 ///
-/// The example is the client half of a door mod. Everything it names —
-/// [`ClientMod`](crate::client::ClientMod) and the `ui` module this verb lives
-/// in — arrives with the client prelude, and nothing is declared in `mod.toml`
-/// for an overlay line.
+/// The example is the client half of a mod. `client::prelude` contains `ui`,
+/// and the line has no declaration in `mod.toml`.
 ///
 /// ```
-/// // ClientMod and the `ui` module both arrive with this one import.
+/// // This line imports `ui`.
 /// use ironlark::client::prelude::*;
 ///
-/// struct Door;
+/// ironlark::client::hooks!(init);
 ///
-/// impl ClientMod for Door {
-///     async fn init() {
-///         // This mod's whole line. No other mod's line is touched.
-///         show(false);
-///     }
+/// async fn init() {
+///     // This changes only the line of this mod. The lines of other mods stay the same.
+///     show(false);
 /// }
 ///
 /// fn show(open: bool) {
-///     ui::set_overlay_text(if open { "door: open" } else { "door: shut" });
+///     ui::set_overlay_text(if open { "door: open" } else { "door: closed" });
 /// }
 /// ```
 pub fn set_overlay_text(text: &str) {
-    backend::set_overlay_text(text);
-}
-
-#[cfg(target_arch = "wasm32")]
-mod backend {
-    pub fn set_overlay_text(text: &str) {
-        crate::bindings::client::ironlark::host::ui::set_overlay_text(text);
-    }
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-mod backend {
-    pub fn set_overlay_text(_text: &str) {}
+    crate::host::screen_text::set_overlay_text(text);
 }

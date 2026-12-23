@@ -19,9 +19,8 @@ run natively by `cargo test` with no game present.
 
 ## Install
 
-```toml
-[dependencies]
-ironlark = "0.1"
+```sh
+cargo add ironlark
 ```
 
 Building a component needs the `wasm32-wasip2` target

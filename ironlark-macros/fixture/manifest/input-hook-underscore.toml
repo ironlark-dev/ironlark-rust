@@ -1,0 +1,5 @@
+# refused: ids are written with '-': 'raise-shield', and the handler stays 'raise_shield'
+[mod]
+version = "0.1.0"
+[declares.client]
+input-hooks = [ { id = "raise_shield" } ]

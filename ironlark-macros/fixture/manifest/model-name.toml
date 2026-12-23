@@ -1,0 +1,6 @@
+# refused: a model is named '2-door'; a declared id is
+[mod]
+version = "0.1.0"
+[[declares.model]]
+id = "2-door"
+file.path = "door.glb"

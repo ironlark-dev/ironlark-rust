@@ -1,0 +1,5 @@
+# refused: `prop`
+[mod]
+version = "0.1.0"
+[[declares.prop]]
+id = "crate"

@@ -1,0 +1,8 @@
+# refused: `depth`
+[mod]
+version = "0.1.0"
+[[declares.archetype]]
+id = "crate"
+shape.kind = "box"
+shape.size = [1.0, 1.0, 1.0]
+shape.depth = 1.0

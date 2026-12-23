@@ -1,0 +1,9 @@
+# refused: writes limit.down-up = [8.6, 8.6]; a limit is one number for each side: write limit.down = 8.6, limit.up = 8.6
+[mod]
+version = "0.1.0"
+[[declares.model]]
+id = "patrol-boat"
+file.path = "patrol-boat.glb"
+springs = [
+  { chains = ["Antenna_1"], stiffness = 160.0, damping = 3.0, limit.down-up = [8.6, 8.6] },
+]

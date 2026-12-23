@@ -60,6 +60,7 @@ pub(crate) fn declarations(
     // Only the own file can hold both kinds, and a borrowed name reaches its
     // own module, so this is the whole of what can reach one Rust name twice.
     collision(&signals, &requests)?;
+    sent_two_ways(&signals, &requests)?;
 
     let mut schemas = vec![Schema {
         file: file.clone(),
@@ -228,6 +229,25 @@ fn collision(signals: &[Signal], requests: &[Request]) -> Result<(), Unreadable>
     Ok(())
 }
 
+/// A message that is a signal and the input of a request gets two methods `send`. Thus
+/// `protocol!` does not accept the file.
+fn sent_two_ways(signals: &[Signal], requests: &[Request]) -> Result<(), Unreadable> {
+    for request in requests {
+        let same = |signal: &&Signal| {
+            signal.origin.module == request.origin.module
+                && signal.payload.to_string() == request.payload.to_string()
+        };
+        if let Some(signal) = signals.iter().find(same) {
+            return Err(Unreadable::SentTwoWays {
+                payload: request.payload.to_string(),
+                signal: signal.name.to_string(),
+                request: request.name.to_string(),
+            });
+        }
+    }
+    Ok(())
+}
+
 /// Why a compiled `protocol.proto` yields no declaration table.
 pub(crate) enum Unreadable {
     /// A message or an `rpc` whose name reaches no declared name.
@@ -244,6 +264,12 @@ pub(crate) enum Unreadable {
     UnknownValue(Unknown),
     /// Two declarations reaching one declared name.
     Collision { name: String },
+    /// One message that is a signal and the input of a request.
+    SentTwoWays {
+        payload: String,
+        signal: String,
+        request: String,
+    },
     /// The platform schema no longer carries what this reader reads.
     SchemaChanged { option: &'static str },
 }
@@ -297,6 +323,16 @@ impl fmt::Display for Unreadable {
                 f,
                 "two declarations reach the declared name `{name}`; the host publishes a name \
                  once, so rename one of them"
+            ),
+            Self::SentTwoWays {
+                payload,
+                signal,
+                request,
+            } => write!(
+                f,
+                "the message `{payload}` is the signal `{signal}` and the input of the request \
+                 `{request}`. Each of the two gives the message the method `send`. Give the \
+                 request a different message"
             ),
             Self::SchemaChanged { option } => {
                 write!(f, "the SDK's own {} carries no `{option}`", schema::OPTIONS)

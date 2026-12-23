@@ -4,10 +4,10 @@
 //! names it. The call is a builder, so an option the author leaves alone never
 //! costs a list to assemble.
 
+use crate::HostOperation;
 use crate::error::Result;
 use crate::protocol::{PlayableSound, SoundSource};
-use core::future::{Future, IntoFuture};
-use core::pin::Pin;
+use core::future::IntoFuture;
 
 /// The mixing lane a sound plays on.
 ///
@@ -39,36 +39,32 @@ use core::pin::Pin;
 ///
 /// # What is not built
 ///
-/// The host keeps a voice lane of its own, which no mod may name. The host
-/// writes voice, a mod does not, so voice arrives as its own verb rather than
-/// as a fifth case here.
+/// The host keeps a different voice channel, which no mod can use.
 ///
 /// ```
-/// // The prelude mints SoundBus and the audio module. `protocol` is this
-/// // crate's own module holding `ironlark::declares!("../mod.toml")`, which
-/// // mints `sound::Slam` from `sounds = ["slam"]`.
+/// // This line imports `SoundBus` and `audio`. `protocol` is a part of this mod with
+/// // `ironlark::declares!("../mod.toml")` in it. It makes `sound::Slam` from the
+/// // `[[declares.sound]]` block `id = "slam"`.
 /// use ironlark::server::prelude::*;
 /// # mod protocol { pub mod sound {
 /// #     #[derive(Clone, Copy)] pub struct Slam;
 /// #     impl ironlark::protocol::SoundSpec for Slam {
 /// #         const NAME: &'static str = "slam";
-/// #         fn resolved() -> ironlark::Result<ironlark::SoundId> {
-/// #             ironlark::state! {
-/// #                 static ID: Option<ironlark::SoundId> = None;
-/// #             }
-/// #             ironlark::protocol::resolve_sound_once(&ID, "slam")
-/// #         }
 /// #     }
 /// #     impl ironlark::protocol::PlayableSound for Slam {
 /// #         fn source(self) -> ironlark::protocol::SoundSource {
-/// #             ironlark::protocol::SoundSource::Lazy(
-/// #                 <Self as ironlark::protocol::SoundSpec>::resolved)
+/// #             ironlark::protocol::SoundSource::Lazy(|| {
+/// #                 ironlark::state! {
+/// #                     static ID: Option<ironlark::SoundId> = None;
+/// #                 }
+/// #                 ironlark::protocol::resolve_sound_once(&ID, "slam")
+/// #             })
 /// #         }
 /// #     }
 /// # } }
 ///
-/// // The lane says what the sound IS, so a player turning one down silences a
-/// // kind of sound rather than a mod.
+/// // The `SoundBus` tells the type of the sound. Thus a player who decreases the volume of one
+/// // `SoundBus` changes a type of sound, and not one mod.
 /// async fn slam_the_door() {
 ///     if let Err(e) = audio::play(protocol::sound::Slam, SoundBus::Effects).await {
 ///         log::warn!("the slam was not heard: {e}");
@@ -97,9 +93,9 @@ pub enum SoundBus {
 /// awaited. Options chain onto it first, and an unset volume is full volume.
 ///
 /// `sound` is the item [`declares!`](crate::declares) mints from the
-/// manifest — `sound::Slam` under `sounds = ["slam"]`, backed by `slam.wav`
-/// beside `mod.toml`. The item resolves its id once, on first play, and reads
-/// it afterwards, so a sound on a hot path costs one crossing into the host
+/// manifest. For example, `sound::Slam` comes from the `[[declares.sound]]` block `id = "slam"`,
+/// with the file that its `file.path` gives. The item gets its id one time, at the first play, and keeps
+/// it, so a sound on a hot path costs one operation in the host
 /// for the whole session. A [`SoundId`](crate::SoundId) from
 /// [`resolve::sound`](crate::server::resolve::sound) is accepted in the same
 /// position. That is how a mod plays a name it could not know while it
@@ -111,9 +107,9 @@ pub enum SoundBus {
 /// ```
 /// use ironlark::server::prelude::*;
 /// # mod protocol { ironlark::declares!("doctest/mod.toml"); }
-/// // `protocol` is this crate's own module holding
-/// // `ironlark::declares!("../mod.toml")`, which mints `sound::Slam` from the
-/// // manifest's `sounds = ["slam"]` — slam.wav beside it.
+/// // `protocol` is a part of this mod with `ironlark::declares!("../mod.toml")` in
+/// // it. It makes `sound::Slam` from the `[[declares.sound]]` block `id = "slam"`
+/// // of the manifest.
 /// async fn slam_the_door() {
 ///     if let Err(e) = audio::play(protocol::sound::Slam, SoundBus::Effects)
 ///         .volume(0.8)
@@ -125,18 +121,24 @@ pub enum SoundBus {
 /// ```
 ///
 /// A name no mod declares, or an id the session no longer carries, refuses as
-/// [`UnresolvedName`](crate::ErrorKind::UnresolvedName). The mod's playback
+/// [`NotDeclared`](crate::ErrorKind::NotDeclared). The mod's playback
 /// allowance spent, or a volume that is not a finite number, refuses as
 /// [`Other`](crate::ErrorKind::Other). Another mod's sound is not a refusal,
 /// and neither is any lane. Naming a foreign sound in full is how one mod
 /// plays what another ships. `Ok` means accepted, NOT heard. Each listening
 /// machine applies its own mute and bus limits, and a sound dropped there
 /// never reaches the caller.
-pub fn play(sound: impl PlayableSound, bus: SoundBus) -> Play {
+pub fn play(
+    sound: impl PlayableSound,
+    bus: SoundBus,
+) -> Play<impl HostOperation<PlayInput, Output = Result<()>> + Copy> {
     Play {
-        sound: sound.source(),
-        bus,
-        volume: None,
+        input: PlayInput {
+            sound: sound.source(),
+            bus,
+            volume: None,
+        },
+        operation: play_sound,
     }
 }
 
@@ -161,18 +163,18 @@ pub fn play(sound: impl PlayableSound, bus: SoundBus) -> Play {
 /// ```
 /// use ironlark::server::prelude::*;
 /// # mod protocol { ironlark::declares!("doctest/mod.toml"); }
-/// // `protocol` is this crate's own module holding
-/// // `ironlark::declares!("../mod.toml")`, which mints `sound::Slam` from the
-/// // manifest's `sounds = ["slam"]` — slam.wav beside it.
+/// // `protocol` is a part of this mod with `ironlark::declares!("../mod.toml")` in
+/// // it. It makes `sound::Slam` from the `[[declares.sound]]` block `id = "slam"`
+/// // of the manifest.
 /// async fn door_closes(latched: bool) {
-///     // Inert until the await: sound and options settled into a value.
+///     // This line does not play the sound. It only keeps the sound and its values, until `.await`.
 ///     let slam = audio::play(protocol::sound::Slam, SoundBus::Effects).volume(0.8);
 ///     if latched {
 ///         if let Err(e) = slam.await {
 ///             log::warn!("the slam was not heard: {e}");
 ///         }
 ///     }
-///     // Not latched: the shot is dropped and nothing reaches the host.
+///     // When `latched` is `false`, the mod drops `slam`, and no data goes to the host.
 /// }
 /// ```
 ///
@@ -180,13 +182,20 @@ pub fn play(sound: impl PlayableSound, bus: SoundBus) -> Play {
 /// A play is one shot. Nothing stops it, moves it or follows an entity with it.
 #[must_use = "a playback fires when awaited"]
 #[derive(Clone, Copy)]
-pub struct Play {
+pub struct Play<Op> {
+    input: PlayInput,
+    operation: Op,
+}
+
+#[doc(hidden)]
+#[derive(Clone, Copy)]
+pub struct PlayInput {
     sound: SoundSource,
     bus: SoundBus,
     volume: Option<f32>,
 }
 
-impl Play {
+impl<Op> Play<Op> {
     /// How loud, from 0.0 to 1.0. A finite value outside that range is clamped
     /// on each listening machine rather than refused. A value that is no
     /// number — a NaN, or an infinity — refuses the play at the caller and
@@ -197,65 +206,24 @@ impl Play {
     /// this sound against its neighbours, never about how loud the player ends
     /// up hearing it.
     pub fn volume(mut self, volume: f32) -> Self {
-        self.volume = Some(volume);
+        self.input.volume = Some(volume);
         self
     }
 }
 
-/// The lane as the contract spells it. The one crossing between the author's
-/// vocabulary and the generated one.
-#[cfg(target_arch = "wasm32")]
-fn wire_bus(bus: SoundBus) -> crate::bindings::server::ironlark::host::audio::Bus {
-    use crate::bindings::server::ironlark::host::audio::Bus as Wire;
-    match bus {
-        SoundBus::Effects => Wire::Effects,
-        SoundBus::Environment => Wire::Environment,
-        SoundBus::Music => Wire::Music,
-        SoundBus::Interface => Wire::Interface,
+impl<Op: HostOperation<PlayInput>> IntoFuture for Play<Op> {
+    type Output = Op::Output;
+    type IntoFuture = Op::Future;
+
+    fn into_future(self) -> Op::Future {
+        self.operation.start(self.input)
     }
 }
 
-/// The volume, as the contract's named-value list. Absent means the host's
-/// own default, which is what an author who set nothing asked for.
-#[cfg(target_arch = "wasm32")]
-fn wire_params(
-    volume: Option<f32>,
-) -> Vec<(
-    String,
-    crate::bindings::server::ironlark::host::types::FieldValue,
-)> {
-    use crate::bindings::server::ironlark::host::types::FieldValue;
-    match volume {
-        Some(v) => vec![("volume".to_string(), FieldValue::Number(v))],
-        None => Vec::new(),
-    }
-}
-
-impl IntoFuture for Play {
-    type Output = Result<()>;
-    type IntoFuture = Pin<Box<dyn Future<Output = Self::Output>>>;
-
-    fn into_future(self) -> Self::IntoFuture {
-        Box::pin(async move {
-            let sound = match self.sound {
-                SoundSource::Ready(id) => id,
-                SoundSource::Lazy(resolve) => resolve()?,
-            };
-            #[cfg(target_arch = "wasm32")]
-            {
-                crate::bindings::server::ironlark::host::audio::play(
-                    sound.0,
-                    wire_bus(self.bus),
-                    wire_params(self.volume),
-                )
-                .await
-                .map_err(|e| crate::Error::from_wire(e.code, e.message, e.data))
-            }
-            #[cfg(not(target_arch = "wasm32"))]
-            {
-                crate::testing::record_play(sound, self.bus, self.volume);
-                Ok(())
-            }
-        })
-    }
+async fn play_sound(input: PlayInput) -> Result<()> {
+    let sound = match input.sound {
+        SoundSource::Ready(id) => id,
+        SoundSource::Lazy(resolve) => resolve()?,
+    };
+    crate::host::audio::play(sound, input.bus, input.volume).await
 }

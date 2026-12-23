@@ -5,119 +5,76 @@
 //! facts other mods subscribe to. A client half renders and reads input. Where
 //! the two disagree, this half is right.
 //!
-//! Open a server half with the prelude, implement [`ServerMod`], and export it
-//! with [`export_server!`](crate::export_server):
+//! Open a server half with the prelude, and name its hook functions with
+//! [`hooks!`]:
 //!
 //! ```
-//! // The prelude is the whole import. `ServerMod`, `Context`, `Player` and
-//! // `export_server!` all arrive with it.
+//! // The `prelude` is the only import. `Context` and `Player` come from it.
 //! use ironlark::server::prelude::*;
 //!
-//! struct Doorman;
+//! ironlark::server::hooks!(on_join);
 //!
-//! impl ServerMod for Doorman {
-//!     async fn on_join(_ctx: Context, player: Player) {
-//!         log::info!("{player} arrived");
-//!     }
+//! async fn on_join(_ctx: Context, player: Player) {
+//!     log::info!("{player} arrived");
 //! }
-//!
-//! ironlark::export_server!(Doorman);
 //! ```
 //!
-//! Every hook has an empty default body, so implement only what the mod
-//! answers to. A hook returns nothing, so what to do about a refused verb is
-//! decided where the verb was called.
+//! Write only the hooks that the mod answers to. A hook returns nothing, so what
+//! to do about a refused verb is decided where the verb was called.
 //!
-//! # The manifest says which hooks this half implements
+//! # The list of hooks
 //!
-//! Implementing a hook is half of the statement. The other half is a
-//! `[declares.server]` section at the bottom of the manifest's `[declares]`
-//! block, naming hooks as [`ServerMod`] spells them:
-//!
-//! ```toml
-//! [declares.server]
-//! hooks = ["on_tick", "on_interact"]
-//! ```
-//!
-//! [`init`](ServerMod::init) is never written there. The section existing IS
-//! the statement that this half exists and inits, so a mandatory thing is not
-//! declared, and a section with no `hooks` key means exactly that: only init.
-//!
-//! The host reads the list before it wakes this half. A tick is admitted only
-//! when the section names [`on_tick`](ServerMod::on_tick). A join and a leave
-//! answer to one declaration between them, so naming either admits both, and a
-//! half naming neither is woken for neither. An interaction and a contact
-//! arrive on the strength of the archetypes this mod declares and are not
-//! gated on the list.
-//!
-//! Writing [`#[ironlark::hooks("../mod.toml")]`](macro@crate::hooks) on the
-//! impl block is what stops the two from drifting apart. It reads the manifest
-//! while the crate compiles and fails the build in both directions, on a hook
-//! implemented here and unlisted there, and on one listed there and not
-//! implemented here. The examples on this page leave it off because a doctest
-//! has no manifest to point at.
+//! The engine starts a hook only when the [`hooks!`] line names it. The line
+//! writes the list into the `.wasm` file of the half, and the engine reads the
+//! list from that file when it loads the half. The manifest does not have the
+//! list. [`hooks!`] tells each hook, when the engine starts it, and its inputs.
 //!
 //! # Every hook opens with the event
 //!
 //! [`Context`](crate::Context) is the first argument of every hook but
-//! [`init`](ServerMod::init). It carries the event's id, the tick the event was
+//! `init`. It carries the event's id, the tick the event was
 //! raised on and the tick the handler runs on, and it answers
-//! [`cause`](crate::Context::cause) and [`instance`](crate::Context::instance)
-//! about the event. It is `Copy` and borrows nothing, so pass it into a helper
+//! [`cause`](crate::Context::cause) about the event. It is `Copy` and borrows nothing, so pass it into a helper
 //! freely.
 //!
-//! # Which handles outlive their event
+//! # The players
 //!
-//! [`Player`] and the entity inside a [`Target`] are lent by the host for the
-//! handler that received them and reclaimed after it. Each carries the event it
-//! belongs to, so using one later refuses with
-//! [`StaleId`](crate::ErrorKind::StaleId) rather than resolving to whoever came
-//! next.
-//!
-//! Keep the ids, not the handle:
+//! A [`Player`] and an [`Entity`](crate::Entity) stay correct for the full time
+//! that they are in the session. A mod can keep the two in a
+//! [`State`](crate::State) value. [`session::players`] gives each player in
+//! the session, and [`session::player_by_session_id`] gives the player of a
+//! [`SessionId`](crate::SessionId) that a message keeps.
 //!
 //! ```
-//! // `SessionId`, `Context`, `Player` and `ServerMod` are all the prelude's;
-//! // `ironlark::state!` is spelled in full so its origin stays visible.
+//! // `Player` and `Context` come from the `prelude`. The code writes the
+//! // full path `ironlark::state!`, thus you can see where it comes from.
 //! use ironlark::server::prelude::*;
 //!
 //! ironlark::state! {
-//!     static SEEN: Vec<SessionId> = Vec::new();
+//!     static TEAM: Vec<Player> = Vec::new();
 //! }
 //!
-//! struct Register;
+//! ironlark::server::hooks!(on_join);
 //!
-//! impl ServerMod for Register {
-//!     async fn on_join(_ctx: Context, player: Player) {
-//!         // The session id was stamped into the handle and outlives it.
-//!         SEEN.with_borrow_mut(|seen| seen.push(player.session()));
-//!     }
+//! async fn on_join(_ctx: Context, player: Player) {
+//!     // The `Player` stays correct after this hook, until the player goes out.
+//!     TEAM.with_borrow_mut(|team| team.push(player));
 //! }
 //! ```
 //!
-//! An [`Entity`] this mod spawned is owned rather than lent. A clone is a
-//! co-owner, and caching one in a [`State`](crate::State) cell is the intended
-//! thing to do. So is the body [`Player::body`] and [`body_of`] answer with,
-//! though for a body the handle outliving the event is not the same as the
-//! STANDING to act through it, which does not. See [`Entity`].
+//! A kept body or a kept `Player` is not a permission. The permission of a
+//! write on a body comes from the acts of its player, and it stops a short time
+//! after each act. Refer to [`Entity`](crate::Entity).
 //!
-//! # What is free and what costs a call
+//! # A message to the other mods and to the clients
 //!
-//! The contract marks each participant fact immutable or live, and this surface
-//! follows it. [`Player::session`] and [`Player::user`] were taken when the
-//! handle was stamped, so they cost nothing and cannot fail. [`Player::body`]
-//! is a live read, because possession moves, so it is a call and it can refuse.
-//! [`Player::profile`] is shaped as a live read for the same reason and answers
-//! `None` in every session, because personas are not built. The call exists so
-//! that a mod written against it keys correctly the day they arrive.
-//!
-//! # Talking to everyone else
-//!
-//! [`signal`] raises an announcement, and where it lands is the declaration's
-//! own business: the server realm's bus, where other mods' server halves hear
-//! it, or across the network to every client realm. [`signal_to`] is that same
-//! announcement narrowed to one participant's machine. Nothing is addressed
-//! and nothing answers.
+//! The send is a method of the message. `Pressed { target }.send()?` sends the
+//! signal to each half that started `observe` for it: the server halves of
+//! other mods, or the client halves of all players. The declaration of the
+//! signal tells which.
+//! `Value { value }.send_to(player)?` sends a signal to the client of one
+//! player. The two methods come from [`SendSignal`] and [`SendSignalTo`], which
+//! the `prelude` gives. A signal has no reply.
 //!
 //! # Where a handler for a declared name is registered
 //!
@@ -128,18 +85,22 @@
 //!
 //! ```
 //! use ironlark::server::prelude::*;
-//! # mod protocol { ironlark::protocol!("doctest/protocol.proto"); }
-//! // A real crate writes `mod protocol;` here. `RequestSpec` and `SignalSpec`
-//! // are the prelude's, and they are what puts the two verbs on the types.
+//!
+//! mod protocol {
+//! #   ironlark::declares!("doctest/mod.toml");
+//! #   /*
+//!     ironlark::declares!();
+//! #   */
+//! }
+//! // `RequestSpec` and `SignalSpec` come from the `prelude`. They give the two
+//! // verbs to the types.
 //! use protocol::{Latch, Opened, OpenRequest};
 //!
-//! struct Door;
+//! ironlark::server::hooks!(init);
 //!
-//! impl ServerMod for Door {
-//!     async fn init() {
-//!         OpenRequest::respond(open); // the one handler with a caller waiting
-//!         Opened::observe(noticed);   // an announcement, answering nothing
-//!     }
+//! async fn init() {
+//!     OpenRequest::respond(open); // the one handler with a caller waiting
+//!     Opened::observe(noticed);   // an announcement, answering nothing
 //! }
 //!
 //! async fn open(_ctx: Context, _caller: Player, ask: OpenRequest) -> Result<Latch, Refusal> {
@@ -153,12 +114,13 @@
 //!
 //! The line opens with the name, there is no table to build and nothing to
 //! install, so a registration that was written cannot fail to take effect.
-//! Declared traffic does not widen [`ServerMod`]: teaching a mod one more
-//! request adds one line, not a hook. [`init`](ServerMod::init) is the usual
+//! Declared traffic does not add hooks: teaching a mod one more
+//! request adds one line, not a hook. `init` is the usual
 //! place to write those lines and it is not the only legal one — each page says
 //! what a later registration and a second one for the same name do.
 
 pub mod audio;
+pub mod content;
 pub(crate) mod entity;
 pub(crate) mod events;
 pub mod gamemode;
@@ -166,180 +128,221 @@ pub(crate) mod half;
 pub mod map;
 pub(crate) mod player;
 pub mod resolve;
+mod send;
 pub mod session;
 pub(crate) mod shape;
 pub mod spatial;
+pub mod world;
 
-pub use entity::{Entity, Field, SpawnPoint, Value, body_of, find};
-pub use events::{Arrival, ContactEdge, LeaveReason, PhysicsObject, Target};
+pub use crate::shared::user::User;
+pub use entity::{
+    AnimationPlay, AtEnd, BodyModels, ComponentWriteById, Facing, Field, Ground, InStates,
+    InStatesRead, Landing, PlayedAnimation, ShownModel, Spawn, SpawnPoint, StateMove, StateRow,
+    StateRowRead, Travel, Value,
+};
+pub use events::{ContactEdge, LeaveReason};
+#[doc(hidden)]
 pub use half::ServerMod;
 pub use player::Player;
+pub use send::{SendSignal, SendSignalTo};
 pub use shape::Shape;
 
-/// Raises an announcement. Whoever subscribed to it hears it, and nobody
-/// answers.
+/// The line that names the hook functions of a server half.
 ///
-/// One typed value, one call. The payload type carries the declaration, so
-/// what travels and where it lands are settled where the mod's
-/// `protocol.proto` declared them, not at this call site. The audience is the
-/// declaration's: [`ServerMods`](crate::protocol::ServerMods) keeps
-/// the raise on the server realm's bus, where other mods' server halves hear
-/// it; [`Clients`](crate::protocol::Clients) crosses the network to
-/// every client realm.
-///
-/// It is how two mods that have never heard of each other end up connected. A
-/// door mod announces that its door opened and stops there, because who cares
-/// is not its business. It is equally how the authority tells the screens what
-/// is true — and for that, raise the WHOLE state rather than a change to it,
-/// so a client half that joined late is right after one raise instead of
-/// depending on having heard every earlier one.
-///
-/// Synchronous, because a raise awaits nothing. `Ok` means the host took it.
+/// Write it one time in the half, below the `use` lines. Each name is a
+/// function of the half with the name and the inputs of one hook below. The
+/// engine starts a hook only when this line names it, and nothing else connects
+/// the half to the engine.
 ///
 /// ```
 /// use ironlark::server::prelude::*;
-/// # mod protocol { ironlark::protocol!("doctest/protocol.proto"); }
-/// // A real crate writes `mod protocol;` here, holding what the generator
-/// // wrote for the mod's own protocol.proto:
-/// //
-/// //     message Latch {
-/// //       option (ironlark.signal) = CLIENTS;
-/// //       bool open = 1;
-/// //     }
-/// //
-/// // The hidden lines above are exactly that output: the prost type, and the
-/// // `SignalSpec` impl carrying the declared name `latch`, the audience, and
-/// // the cell its compact id resolves into once. `signal`, `Context`,
-/// // `Player`, `Target`, `Vec3` and `ServerMod` are all the prelude's.
-/// struct Door;
 ///
-/// impl ServerMod for Door {
-///     async fn on_interact(
-///         _ctx: Context,
-///         _player: Player,
-///         _target: Target,
-///         _hit_point: Vec3,
-///         _distance: f32,
-///     ) {
-///         // The whole state, so a screen that missed the last raise is still
-///         // right after this one.
-///         if let Err(e) = signal(&protocol::Latch { open: true }) {
-///             log::warn!("the door state did not go out: {e}");
-///         }
+/// ironlark::server::hooks!(init, on_join);
+///
+/// async fn init() {
+///     log::info!("door: ready");
+/// }
+///
+/// async fn on_join(_ctx: Context, player: Player) {
+///     log::info!("{player} arrived");
+/// }
+/// ```
+///
+/// A hook is a usual function, thus a test starts it directly.
+///
+/// The line writes the names into the section `ironlark-hooks` of the `.wasm`
+/// file of the half. The engine reads the section when it loads the half, and
+/// no code of the mod operates for it. A half with no such section does not
+/// load, and the message gives the file.
+///
+/// # The event comes first
+///
+/// Every hook but `init` opens with a [`Context`](crate::Context) carrying the
+/// event's id, the tick it was raised on and the tick the handler is running
+/// on. `init` is the exception because no event occurs before it.
+///
+/// # A hook returns nothing
+///
+/// A hook has no caller, so an error it produced would have nowhere to go, and
+/// `?` therefore has no place in a hook body. The verbs that can refuse answer a
+/// [`Result`](crate::Result) at the call site, and what a refusal means is the
+/// mod's decision taken there. Match on it, say what happened, and continue or
+/// stop:
+///
+/// ```
+/// use ironlark::server::prelude::*;
+///
+/// ironlark::server::hooks!(on_join);
+///
+/// async fn on_join(_ctx: Context, player: Player) {
+///     // `body()` reads from the host when the mod starts it. Thus it can give an error.
+///     match player.body().await {
+///         Ok(_) => log::info!("{player} arrived already holding a body"),
+///         Err(e) => log::info!("{player} arrived with no body yet: {e}"),
 ///     }
 /// }
 /// ```
 ///
-/// Use [`signal_to`] where the announcement is one participant's business.
-/// [`observe`](crate::protocol::SignalSpec::observe) on the payload type is the
-/// receiving end, in either realm.
+/// # The hooks
 ///
-/// # Who may raise what
+/// ## `async fn init()`
 ///
-/// Existence is checked and ownership is not. A mod may raise a name another
-/// mod declared, which is how a gamemode commands content it does not own by
-/// importing that mod's schema. What is refused is a name no enabled mod
-/// declares. The host stamps the raiser's own id onto every delivery, so an
-/// observer that obeys only one raiser can tell.
+/// Runs once when this half loads, before it is handed any event. Answer
+/// the mod's requests with
+/// [`respond`](crate::protocol::RequestSpec::respond) and hear its signals
+/// with [`observe`](crate::protocol::SignalSpec::observe) here, and spawn
+/// whatever content the mod places.
 ///
-/// A raise from [`init`](ServerMod::init) is legal and normal. Until every
-/// server half has loaded, the bus holds raises instead of dropping them, then
-/// delivers them in the order they were made.
+/// The one hook with no context, because nothing has happened yet and there
+/// is no event to describe. A half with no `init` function does not write it
+/// in the list.
 ///
-/// # What refuses
+/// ## `async fn on_join(ctx: Context, player: Player)`
 ///
-/// A payload over the host's byte cap is
-/// [`TooLarge`](crate::ErrorKind::TooLarge), refused whole: nothing is
-/// truncated and nothing goes partly out. There are two caps, and the
-/// declaration picks which one applies: a signal declaring
-/// [`Keep::Newest`](crate::protocol::Keep::Newest) rides a path where one
-/// message cannot be split, so its cap is the smaller. The refusal reads the
-/// same either way and names the cap it measured against. A name this session
-/// does not carry,
-/// or carries in the other realm, is
-/// [`UnresolvedName`](crate::ErrorKind::UnresolvedName), which is what a mod
-/// meets when the declaring mod is not enabled. Overload — a full queue, or
-/// more raises in one tick than this mod's budget — is the host's own trouble
-/// and reads as [`Other`](crate::ErrorKind::Other), never as a silent shed.
+/// A participant joined the session.
 ///
-/// `Ok` means the host took it, never that anybody acted on it. A name nobody
-/// subscribes to is inert and says so in the host's log alone; an observer too
-/// far behind sheds. Neither reaches the raiser, so this call cannot be used
-/// to learn whether anyone is listening.
-pub fn signal<P: crate::protocol::SignalSpec>(raised: &P) -> crate::Result<()> {
-    crate::protocol::signal::signal(raised)
-}
-
-/// Raises the same announcement, narrowed to one participant's machine.
+/// Admitted only when the list names this hook or `on_leave`. One name
+/// covers the pair, because a leave may cancel a join the mod has not yet been
+/// handed and a pair must stay a pair.
 ///
-/// The same declaration and the same payload type as [`signal`], addressed by
-/// [`SessionId`](crate::SessionId), so a mod can tell one participant
-/// something the others do not learn. Narrowing is per raise; nothing about it
-/// is declared.
+/// ## `async fn on_leave(ctx: Context, player: Player, reason: LeaveReason)`
 ///
-/// What it is for is the joiner. A client half that arrives mid-session has
-/// missed every raise so far, and the next one may be far away. Answering that
-/// one participant costs the others nothing.
+/// A player went out of the session.
+///
+/// The same name as for `on_join` starts it.
+/// [`Context::cause`](crate::Context::cause) tells who caused it. At this
+/// time it is always [`Cause::Engine`](crate::Cause::Engine), because the
+/// host sees only that the connection stopped. [`LeaveReason`] tells why.
+///
+/// ## `async fn on_tick(ctx: Context, dt: f32)`
+///
+/// The step, with the seconds it covers.
+///
+/// [`Context::raised_at`](crate::Context::raised_at) carries the step's
+/// number. A half that does not name this hook in the list is never
+/// woken for a step and never pays for one. A step missed under load is
+/// replaced by the current one, and the seconds do not add up. Thus `dt` is the
+/// time of that step only.
+///
+/// ## `async fn on_interact(ctx: Context, player: Player, entity: Entity, hit_point: Vec3, distance: f32)`
+///
+/// A participant pressed something this mod owns.
+///
+/// Arrives when the list names it and an archetype of this mod's declares
+/// `interact = true`. `entity` is the [`Entity`](crate::Entity) it used,
+/// `hit_point` is where the aim met it, and `distance` is how far the
+/// presser stood. An entity gone before the handler runs answers
+/// [`Gone`](crate::ErrorKind::Gone) to the first verb called on it.
+///
+/// ## `async fn on_contact(ctx: Context, entity: Entity, other: PhysicsObject, point: Vec3, edge: ContactEdge)`
+///
+/// Two things started or stopped touching.
+///
+/// Arrives when the list names it and an archetype of this mod's declares
+/// `contact = true`. `entity` is this mod's [`Entity`](crate::Entity)
+/// that was touched, [`PhysicsObject`](crate::PhysicsObject) says what touched
+/// it, and [`ContactEdge`] says which side of the touch this is.
+///
+/// ## `async fn on_control_changed(ctx: Context, player: Player, previous: Option<Entity>, current: Option<Entity>)`
+///
+/// What a participant controls changed.
+///
+/// `player` is the participant. `previous` is the [`Entity`](crate::Entity)
+/// they controlled before the change and `current` the one they control after
+/// it, each `None` where there was nothing: a first bind arrives with no
+/// `previous`, a release with no `current`, and a participant moved from
+/// one body to another arrives once, with both. A participant whose body was
+/// bound to somebody else arrives too, released, with no `current`.
+///
+/// [`Context::cause`](crate::Context::cause) answers who made the change.
+/// [`Cause::Mod`](crate::Cause::Mod) is the mod whose
+/// [`Player::control`], [`release`](Player::release) or
+/// [`despawn`](crate::Entity::despawn) did it, and
+/// [`Cause::Engine`](crate::Cause::Engine) is the host: its own default
+/// spawn, a participant leaving, a mod's entities going with it when that
+/// mod stops.
+///
+/// Each mod that names this hook in the list gets each change. The
+/// change occurred before the hook starts, and the hook cannot stop it.
 ///
 /// ```
+/// // `Context`, `Player`, `Entity` and `Cause` come from the `prelude`.
 /// use ironlark::server::prelude::*;
-/// # mod protocol { ironlark::protocol!("doctest/protocol.proto"); }
-/// // The hidden lines above are what the generator wrote for the same
-/// // `message Latch { option (ironlark.signal) = CLIENTS; bool open = 1; }`
-/// // [`signal`]'s example declares. `signal_to`, `Context`, `Player` and
-/// // `ServerMod` are all the prelude's.
-/// ironlark::state! {
-///     static OPEN: bool = false;
-/// }
 ///
-/// struct Door;
+/// ironlark::server::hooks!(on_control_changed);
 ///
-/// impl ServerMod for Door {
-///     async fn on_join(_ctx: Context, player: Player) {
-///         let state = protocol::Latch { open: OPEN.get() };
-///         // `player.session()` is the address, and it outlives the handle.
-///         if let Err(e) = signal_to(player.session(), &state) {
-///             log::warn!("the joiner was not told the door state: {e}");
+/// async fn on_control_changed(
+///     ctx: Context,
+///     player: Player,
+///     previous: Option<Entity>,
+///     current: Option<Entity>,
+/// ) {
+///     let by = match ctx.cause() {
+///         Ok(Some(Cause::Engine)) => "the host",
+///         Ok(Some(Cause::Mod(_))) => "a mod",
+///         Ok(_) => "somebody else",
+///         Err(e) => {
+///             log::warn!("who moved {player} is unknown: {e}");
+///             return;
 ///         }
+///     };
+///     match (previous, current) {
+///         (_, Some(_)) => log::info!("{by} put {player} in a body"),
+///         (Some(_), None) => log::info!("{by} took {player} out of their body"),
+///         (None, None) => {}
 ///     }
 /// }
 /// ```
 ///
-/// Server realm, and its own interface in the contract, so a client half
-/// simply does not import it: a client half raises on its own machine, and
-/// reaching another participant's machine is not a thing it can spell.
+/// # What has no hook
 ///
-/// # What the compiler refuses
-///
-/// Narrowing means nothing for an announcement that never leaves a bus, so
-/// this verb accepts only a declaration whose audience is
-/// [`Clients`](crate::protocol::Clients). Anything else is a compile
-/// error naming the audience it read, rather than a refusal met once a session
-/// is running.
+/// Anything that arrives under a declared name. A request a client half asked
+/// and a signal another mod raised are both routed by name, and each registers
+/// on its own payload type, with
+/// [`respond`](crate::protocol::RequestSpec::respond) and
+/// [`observe`](crate::protocol::SignalSpec::observe), inside `init` instead.
+/// That is why teaching a mod one more request adds a line to `init` rather than
+/// a hook here.
 ///
 /// # What refuses
 ///
-/// The same three as [`signal`]. [`TooLarge`](crate::ErrorKind::TooLarge) is a
-/// payload over the host's byte cap, refused whole.
-/// [`UnresolvedName`](crate::ErrorKind::UnresolvedName) is a name this session
-/// does not carry. [`Other`](crate::ErrorKind::Other) is the host's own
-/// trouble, overload included.
+/// Each refusal is a compile error.
 ///
-/// The address is NOT among them. `Ok` means the host took it for delivery,
-/// and addressing happens after this call has answered. A session id that
-/// names nobody, and a participant whose connection is already gone, are both
-/// a host-side warning the raiser never sees.
-pub fn signal_to<P>(to: crate::SessionId, raised: &P) -> crate::Result<()>
-where
-    P: crate::protocol::SignalSpec<Audience = crate::protocol::Clients>,
-{
-    crate::protocol::signal::signal_to(to, raised)
-}
+/// - A name that is not a hook above. The message gives the name and the
+///   hooks.
+/// - A name that is two times in the list.
+/// - A hook function with inputs that are not the inputs above. The message
+///   is at the name in the list, and a note shows the function.
+///
+/// A hook function that the list does not name is a function that no code
+/// uses. The compiler gives a warning for it, and `cargo clippy -- -D warnings`
+/// makes the warning an error.
+pub use ironlark_macros::server_hooks as hooks;
 
 /// One import for a server half.
 ///
 /// Everything the authority writes against, under one glob. That is the
-/// [`ServerMod`] trait, the verbs, the handles the hooks hand over, the two
+/// [`hooks!`] line, the verbs, the values the hooks hand over, the two
 /// declaration traits that put [`observe`](crate::protocol::SignalSpec::observe)
 /// and [`respond`](crate::protocol::RequestSpec::respond) on a payload type,
 /// the verb modules, and the root types that belong to no realm at all. A
@@ -347,44 +350,51 @@ where
 ///
 /// ```
 /// use ironlark::server::prelude::*;
-/// struct Door;
-/// impl ServerMod for Door {}
+/// hooks!(on_join);
+/// async fn on_join(_ctx: Context, player: Player) {
+///     log::info!("{player} arrived");
+/// }
 /// ```
 ///
-/// That is not a starting point a mod outgrows. A mod that keeps
-/// [`SessionId`](crate::SessionId)s in a [`State`](crate::State) cell, reads
-/// them out of a [`Player`], branches on a [`LeaveReason`] and raises with
-/// [`signal`] adds no second import for any of it.
+/// A mod keeps this one import when it becomes larger. For example, a mod can
+/// keep [`SessionId`](crate::SessionId) values in a [`State`](crate::State),
+/// read a [`Cause`](crate::Cause) and send signals with [`SendSignal::send`].
+/// It does not add a second import.
 ///
-/// # The prelude is the shape of the realm
+/// # The items of a server half
 ///
-/// The modules the verbs live in are private, and each realm re-exports the
-/// ones it is entitled to, so the import list IS the surface. A name that is
-/// here is a thing a server half does, and a name that is missing is a thing it
-/// does not. [`request`](crate::client::request) and
-/// [`ui`](crate::client::ui) are missing because the authority has nobody to
-/// ask and nothing to paint. The client realm's prelude is missing [`Entity`]
-/// and [`signal_to`] for the mirror-image reason.
+/// The `prelude` of each half gives the items that the half can use. An item
+/// that is not in this `prelude` is an item that a server half does not use.
+/// [`SendRequest`](crate::client::SendRequest) and
+/// [`ui`](crate::client::ui) are not here, because the server half has
+/// no half above it and no screen. The client `prelude` does not have the
+/// entity verbs and [`SendSignalTo`], because a client half does not change the
+/// world.
 ///
-/// Read the door as a door rather than as a wall. Every realm is a public path,
-/// so `ironlark::client::request` is a name a server half can spell and the
-/// compiler will accept. What refuses it is the game. A server half is
-/// instantiated into a world that imports no request interface, and a
-/// component reaching for one does not load. Importing the prelude and taking
-/// what it offers is how that never comes up.
+/// Import one `prelude` in a file. Each of the two has a trait with the name
+/// `SendSignal`. In a file that gets the two, the compiler tells at each `send`
+/// that the name is not clear.
+///
+/// The compiler accepts `ironlark::client::SendRequest` in a server half. But
+/// the host does not load that server half, because the server half has no
+/// request operation of the host.
 ///
 /// The glob costs nothing at run time. It is a list of names, and what each one
 /// does is that name's own page.
 pub mod prelude {
+    pub use super::hooks;
     pub use super::{
-        Arrival, ContactEdge, Entity, Field, LeaveReason, PhysicsObject, Player, ServerMod, Shape,
-        SpawnPoint, Target, Value, body_of, find, signal, signal_to,
+        AtEnd, BodyModels, ContactEdge, Facing, Field, Ground, InStates, Landing, LeaveReason,
+        PlayedAnimation, Player, SendSignal, SendSignalTo, Shape, ShownModel, SpawnPoint,
+        StateMove, StateRow, Travel, User, Value,
     };
-    pub use super::{audio, gamemode, map, resolve, session, spatial};
+    pub use super::{audio, content, gamemode, map, resolve, session, spatial, world};
     pub use crate::protocol::{RequestSpec, SignalSpec};
     pub use crate::{
-        Cause, ComponentId, Context, Error, EventId, FieldId, ProfileId, Quat, Refusal, Result,
-        Rgba, SessionId, SignalId, SoundBus, SoundId, SourceId, State, Tick, UserId, Vec3,
-        export_server, hooks, state,
+        AnimationId, ArchetypeId, Cause, ComponentFields, ComponentId, Context, DeclaredComponent,
+        DeclaredField, Entity, Error, ErrorKind, EventId, FieldId, FieldType, Model, ModelId,
+        PhysicsObject, ProfileId, Quat, Refusal, Result, Rgba, RigSpec, RigSpecId, SessionId,
+        SoundBus, SoundId, SourceId, State, StateId, StateMachineId, Tick, UserId, Vec3, engine,
+        state,
     };
 }

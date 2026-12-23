@@ -1,0 +1,4 @@
+# refused: `knd`
+[mod]
+version = "0.1.0"
+knd = "pack"

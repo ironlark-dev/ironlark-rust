@@ -15,39 +15,38 @@
 //! Nothing here changes what is loaded, and nothing here refuses.
 //!
 //! ```
-//! // The prelude mints ServerMod, Context, Player, Entity and the map
-//! // module.
+//! // This line imports `Context`, `Player`, `Entity` and `map`.
 //! use ironlark::server::prelude::*;
+//! # mod protocol { ironlark::declares!("doctest/mod.toml"); }
 //!
-//! // Which point the next arrival gets, so participants spread out.
+//! // The point for the next new player. Thus the players do not all start at one point.
 //! ironlark::state! {
 //!     static NEXT: usize = 0;
 //! }
 //!
-//! struct Arena;
+//! ironlark::server::hooks!(on_join);
 //!
-//! impl ServerMod for Arena {
-//!     async fn on_join(_ctx: Context, player: Player) {
-//!         let points = map::spawn_points().await;
-//!         // An empty answer means the host could not answer at all, so
-//!         // the length is taken before indexing.
-//!         if points.is_empty() {
-//!             log::error!("the map answered no points");
-//!             return;
-//!         }
-//!         let index = NEXT.get();
-//!         NEXT.update(|n| n + 1);
-//!         let at = points[index % points.len()];
-//!         // The host's own body archetype: no manifest declares it,
-//!         // so there is no item and the name travels as a string.
-//!         match Entity::spawn("character", at).await {
-//!             Ok(body) => {
-//!                 if let Err(e) = body.control(player.session()).await {
-//!                     log::error!("the body is nobody's: {e}");
-//!                 }
+//! async fn on_join(_ctx: Context, player: Player) {
+//!     let points = map::spawn_points().await;
+//!     // An empty list shows that the host did not give the points. Thus the mod
+//!     // examines the length before it uses an index.
+//!     if points.is_empty() {
+//!         log::error!("the map answered no points");
+//!         return;
+//!     }
+//!     let index = NEXT.get();
+//!     NEXT.update(|n| n + 1);
+//!     let at = points[index % points.len()];
+//!     // `declares!` makes `protocol::archetype::Mannequin` from the
+//!     // `[[declares.archetype]] id = "mannequin"` block of this mod. It is a model with
+//!     // a capsule shape that it moves with.
+//!     match Entity::spawn(protocol::archetype::Mannequin, at).await {
+//!         Ok(body) => {
+//!             if let Err(e) = player.control(body).await {
+//!                 log::error!("the body is nobody's: {e}");
 //!             }
-//!             Err(e) => log::error!("no body for the arrival: {e}"),
 //!         }
+//!         Err(e) => log::error!("no body for the arrival: {e}"),
 //!     }
 //! }
 //! ```
@@ -59,7 +58,7 @@ use crate::server::entity::SpawnPoint;
 ///
 /// Each entry is a [`SpawnPoint`], a position and a
 /// yaw in radians, which is what
-/// [`Entity::spawn`](crate::server::Entity::spawn) takes. The map stores its
+/// [`Entity::spawn`](crate::Entity::spawn) takes. The map stores its
 /// yaw in degrees and the host converts.
 ///
 /// The list binds nobody. Two callers read it: the host, which picks one at
@@ -69,7 +68,7 @@ use crate::server::entity::SpawnPoint;
 /// computes. Where a participant stands is whichever of those two acted.
 ///
 /// A gamemode that places arrivals itself stops the host first through
-/// [`gamemode::spawn`](crate::server::gamemode::spawn), or both act on one
+/// [`gamemode::disable_auto_spawn`](crate::server::gamemode::disable_auto_spawn), or both act on one
 /// arrival. With the host stopped, nobody is placed until this mod spawns them.
 ///
 /// The answer describes the map loaded now, and a session that changes map
@@ -81,40 +80,38 @@ use crate::server::entity::SpawnPoint;
 /// is loaded or adds a point to it.
 ///
 /// ```
-/// // The prelude mints ServerMod, Context, Player, Entity and the map
-/// // module.
+/// // This line imports `Context`, `Player`, `Entity` and `map`.
 /// use ironlark::server::prelude::*;
+/// # mod protocol { ironlark::declares!("doctest/mod.toml"); }
 ///
-/// // Which point the next arrival gets, so participants spread out.
+/// // The point for the next new player. Thus the players do not all start at one point.
 /// ironlark::state! {
 ///     static NEXT: usize = 0;
 /// }
 ///
-/// struct Arena;
+/// ironlark::server::hooks!(on_join);
 ///
-/// impl ServerMod for Arena {
-///     async fn on_join(_ctx: Context, player: Player) {
-///         let points = map::spawn_points().await;
-///         // The length is taken before indexing: an empty answer is the host
-///         // failing to answer, and indexing it would cost the mod its
-///         // instance.
-///         if points.is_empty() {
-///             log::error!("the map answered no points");
-///             return;
-///         }
-///         let index = NEXT.get();
-///         NEXT.update(|n| n + 1);
-///         let at = points[index % points.len()];
-///         // The host's own body archetype: no manifest declares it, so
-///         // there is no item and the name travels as a string.
-///         match Entity::spawn("character", at).await {
-///             Ok(body) => {
-///                 if let Err(e) = body.control(player.session()).await {
-///                     log::error!("the body is nobody's: {e}");
-///                 }
+/// async fn on_join(_ctx: Context, player: Player) {
+///     let points = map::spawn_points().await;
+///     // The mod examines the length before it uses an index. An empty list shows that
+///     // the host did not give the points. An index into it stops this mod.
+///     if points.is_empty() {
+///         log::error!("the map answered no points");
+///         return;
+///     }
+///     let index = NEXT.get();
+///     NEXT.update(|n| n + 1);
+///     let at = points[index % points.len()];
+///     // `declares!` makes `protocol::archetype::Mannequin` from the
+///     // `[[declares.archetype]] id = "mannequin"` block of this mod. It is a model with
+///     // a capsule shape that it moves with.
+///     match Entity::spawn(protocol::archetype::Mannequin, at).await {
+///         Ok(body) => {
+///             if let Err(e) = player.control(body).await {
+///                 log::error!("the body is nobody's: {e}");
 ///             }
-///             Err(e) => log::error!("no body for the arrival: {e}"),
 ///         }
+///         Err(e) => log::error!("no body for the arrival: {e}"),
 ///     }
 /// }
 /// ```
@@ -141,37 +138,5 @@ use crate::server::entity::SpawnPoint;
 /// work from when the test is about the distribution rather than about the
 /// call.
 pub async fn spawn_points() -> Vec<SpawnPoint> {
-    backend::spawn_points().await
-}
-
-#[cfg(target_arch = "wasm32")]
-mod backend {
-    use crate::server::entity::SpawnPoint;
-
-    pub async fn spawn_points() -> Vec<SpawnPoint> {
-        crate::bindings::server::ironlark::host::map_api::spawn_points()
-            .await
-            .into_iter()
-            .map(|s| SpawnPoint {
-                position: crate::Vec3 {
-                    x: s.position.x,
-                    y: s.position.y,
-                    z: s.position.z,
-                },
-                yaw: s.yaw,
-            })
-            .collect()
-    }
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-mod backend {
-    use crate::server::entity::SpawnPoint;
-
-    pub async fn spawn_points() -> Vec<SpawnPoint> {
-        vec![SpawnPoint {
-            position: crate::Vec3::new(0.0, 0.0, 0.0),
-            yaw: 0.0,
-        }]
-    }
+    crate::host::map::spawn_points().await
 }

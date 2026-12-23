@@ -15,13 +15,12 @@
 //! Every audio name in the example below starts in the mod's own
 //! directory:
 //!
-//! - **The file.** A `.wav` or `.ogg` beside `mod.toml`, named after the
-//!   declared name — `slam.wav` for `slam`. Decoded at session start. A
-//!   missing or malformed file is refused there, with the reason in the
-//!   session log, not at play time.
-//! - **The manifest.** `mod.toml` declares the name:
-//!   `sounds = ["slam"]` under `[declares]`. The file alone is not
-//!   enough.
+//! - **The file.** A `.wav` or `.ogg` inside the mod, at the path its
+//!   block names. Decoded at session start. A missing or malformed file is
+//!   refused there, with the reason in the session log, not at play time.
+//! - **The manifest.** `mod.toml` declares the sound in a
+//!   `[[declares.sound]]` block: `id = "slam"`, `file.path = "slam.wav"`. The
+//!   file alone is not enough.
 //! - **The item.** The manifest's name is minted as `sound::Slam` into
 //!   the module holding the mod's declarations. The convention is a file
 //!   named `protocol.rs`, which is why the example reaches it as
@@ -46,8 +45,8 @@
 //!
 //! # Example
 //!
-//! A mod playing its declared sound when a player uses its entity. The
-//! hook and its arguments are [`ServerMod`](super::ServerMod)'s subject.
+//! A mod playing its declared sound when a player uses its entity. The page
+//! of [`hooks!`](crate::server::hooks) tells the hook and its inputs.
 //!
 //! ```
 //! use ironlark::server::prelude::*;
@@ -55,49 +54,43 @@
 //! #     #[derive(Clone, Copy)] pub struct Slam;
 //! #     impl ironlark::protocol::SoundSpec for Slam {
 //! #         const NAME: &'static str = "slam";
-//! #         fn resolved() -> ironlark::Result<ironlark::SoundId> {
-//! #             ironlark::state! {
-//! #                 static ID: Option<ironlark::SoundId> = None;
-//! #             }
-//! #             ironlark::protocol::resolve_sound_once(&ID, "slam")
-//! #         }
 //! #     }
 //! #     impl ironlark::protocol::PlayableSound for Slam {
 //! #         fn source(self) -> ironlark::protocol::SoundSource {
-//! #             ironlark::protocol::SoundSource::Lazy(
-//! #                 <Self as ironlark::protocol::SoundSpec>::resolved)
+//! #             ironlark::protocol::SoundSource::Lazy(|| {
+//! #                 ironlark::state! {
+//! #                     static ID: Option<ironlark::SoundId> = None;
+//! #                 }
+//! #                 ironlark::protocol::resolve_sound_once(&ID, "slam")
+//! #             })
 //! #         }
 //! #     }
 //! # } }
-//! // A real crate has one more line here:
+//! // In your mod, this line is `mod protocol { ironlark::declares!(); }`.
+//! // The `mod.toml` file adjacent to the package contains these lines:
 //! //
-//! //     mod protocol;
+//! // `[[declares.sound]]`
+//! // `id = "slam"`
+//! // `file.path = "slam.wav"`
 //! //
-//! // pointing at src/protocol.rs. The manifest beside the crate carries
-//! //
-//! //     [declares]
-//! //     sounds = ["slam"]     # ships slam.wav beside it
-//! //
-//! // and the hidden lines above are what that mints: `sound::Slam`,
-//! // reached below as `protocol::sound::Slam`.
-//! struct Door;
+//! // The lines above that the page does not show make `sound::Slam` from the
+//! // block. The code below uses it as `protocol::sound::Slam`.
+//! ironlark::server::hooks!(on_interact);
 //!
-//! impl ServerMod for Door {
-//!     async fn on_interact(
-//!         _ctx: Context,
-//!         _player: Player,
-//!         _target: Target,
-//!         _hit_point: Vec3,
-//!         _distance: f32,
-//!     ) {
-//!         // play(sound, lane), options chained on. The await fires it.
-//!         if let Err(e) = audio::play(protocol::sound::Slam, SoundBus::Effects)
-//!             .volume(0.8)
-//!             .await
-//!         {
-//!             // The engine declined the sound. The interaction stands.
-//!             log::warn!("the slam was not heard: {e}");
-//!         }
+//! async fn on_interact(
+//!     _ctx: Context,
+//!     _player: Player,
+//!     _target: Entity,
+//!     _hit_point: Vec3,
+//!     _distance: f32,
+//! ) {
+//!     // `audio::play` gets the sound and the `SoundBus`. You add the other values after it, and `.await` plays it.
+//!     if let Err(e) = audio::play(protocol::sound::Slam, SoundBus::Effects)
+//!         .volume(0.8)
+//!         .await
+//!     {
+//!         // The engine did not play the sound. The result of `on_interact` does not change.
+//!         log::warn!("the slam was not heard: {e}");
 //!     }
 //! }
 //! ```
@@ -105,7 +98,7 @@
 //! # What refuses
 //!
 //! A name no mod declares, or an id the session no longer carries, is
-//! [`UnresolvedName`](crate::ErrorKind::UnresolvedName). The rest read as
+//! [`NotDeclared`](crate::ErrorKind::NotDeclared). The rest read as
 //! [`Other`](crate::ErrorKind::Other): the mod's playback allowance
 //! spent, or a volume that is not a finite number. Another mod's sound is
 //! not a refusal — naming it in full is how one mod plays what another
@@ -118,9 +111,7 @@
 //!
 //! # What is not built
 //!
-//! A sound plays at one loudness for everyone. Placing it in the world —
-//! moving with an entity, fading with distance — arrives as an emitter
-//! with its own position and lifetime, not as a second way to call
-//! [`play`].
+//! A sound plays at one volume for each player. It has no position in the
+//! world.
 
 pub use crate::shared::audio::{Play, play};

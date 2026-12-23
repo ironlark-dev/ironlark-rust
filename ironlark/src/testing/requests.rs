@@ -13,11 +13,10 @@ thread_local! {
 
 /// One request the code under test made: which request, and what it carried.
 ///
-/// [`take_requests`] drains these, in the order they were made. What the request
-/// was answered with is not in the record, because the code under test already
-/// has it: the answer is what [`request`](crate::client::request) returned. The
-/// record is the other half of that picture, the question, which a caller that
-/// only looked at the answer never proves it asked correctly.
+/// [`take_requests`] drains these, in their sequence. The record does not keep
+/// the reply, because the code got the reply from the method
+/// [`send`](crate::client::SendRequest::send) of the request. The record keeps the
+/// request, thus a test can examine the data that the code sent.
 ///
 /// It has no counterpart to [`RaisedSignal::to`](super::RaisedSignal::to), because a request has no
 /// narrowed form. Routing takes it to the mod whose schema declares it, so there
@@ -31,16 +30,16 @@ thread_local! {
 /// use ironlark::client::prelude::*;
 /// use ironlark::prost::Message;
 /// use ironlark::testing::{block_on, set_response, take_requests};
-/// # mod protocol { ironlark::protocol!("doctest/protocol.proto"); }
-/// // The hidden line is `ironlark::protocol!("../protocol.proto")` as a mod
-/// // writes it, over the door schema's
+/// # mod protocol { ironlark::declares!("doctest/mod.toml"); }
+/// // The line that the page does not show is `mod protocol { ironlark::declares!(); }`,
+/// // as a mod writes it, for this line of the schema of the example:
 /// //
-/// //     service Server { rpc Open(OpenRequest) returns (Latch); }
+/// // `service Server { rpc Open(OpenRequest) returns (Latch); }`
 /// //
-/// // `request` is the client prelude's; `Message` is what gives a generated
-/// // type `decode`.
+/// // `SendRequest` comes from the client `prelude`. `Message` gives `decode` to a type
+/// // that the SDK made.
 /// async fn shove(force: u32) -> bool {
-///     match request(&protocol::OpenRequest { force }).await {
+///     match (protocol::OpenRequest { force }).send().await {
 ///         Ok(latch) => latch.open,
 ///         Err(e) => {
 ///             log::error!("the server did not answer: {e}");
@@ -49,15 +48,15 @@ thread_local! {
 ///     }
 /// }
 ///
-/// // No server half stands up here, so the test states the answer.
+/// // No server half operates here. Thus the test gives the reply.
 /// set_response::<protocol::OpenRequest>(protocol::Latch { open: true });
 /// assert!(block_on(shove(7)));
 ///
 /// let asked = take_requests();
-/// // The count first: a drain read straight into a loop passes when empty.
+/// // Examine the count first. A loop on an empty list does no checks, and the test does not find an error.
 /// assert_eq!(asked.len(), 1);
-/// // The declared name, as `rpc Open` spells it. The Request suffix is on the
-/// // payload type and never on the name.
+/// // The declared name, as `rpc Open` writes it. The message type has the word
+/// // `Request` at the end, but the name does not.
 /// assert_eq!(asked[0].name, "open");
 ///
 /// let Ok(sent) = protocol::OpenRequest::decode(&asked[0].payload[..]) else {
@@ -99,12 +98,11 @@ pub(crate) fn configured_response(name: &'static str) -> Option<Vec<u8>> {
 
 /// States what a request answers, instead of letting a handler answer it.
 ///
-/// [`request`](crate::client::request) is answered by the handler this same
-/// test registered with [`respond`](crate::protocol::RequestSpec::respond)
-/// whenever there is one, which is how a mod's two halves prove each other. Two
-/// cases have no such handler: a request another mod declares, whose answering
-/// half is not in this process at all, and a client half a test means to drive
-/// without standing its server half up. This is the answer for both.
+/// In a test, [`SendRequest::send`](crate::client::SendRequest::send) gets the
+/// reply of the function that the test gave to
+/// [`respond`](crate::protocol::RequestSpec::respond). Two conditions have no
+/// such function: a request that a different mod declares, and a test of a
+/// client half with no server half. This function gives the reply for the two.
 ///
 /// The response is stated typed and encoded here, so a test never touches
 /// bytes. It replaces any answer stated before it for the same request, and it
@@ -117,12 +115,12 @@ pub(crate) fn configured_response(name: &'static str) -> Option<Vec<u8>> {
 /// ```
 /// use ironlark::client::prelude::*;
 /// use ironlark::testing::{block_on, set_response, take_requests};
-/// # mod protocol { ironlark::protocol!("doctest/protocol.proto"); }
-/// // A real crate's src/protocol.rs is generated from its protocol.proto,
-/// // where `service Server { rpc Open(OpenRequest) returns (Latch); }` is the
-/// // declaration and the request's payload type carries the suffix.
+/// # mod protocol { ironlark::declares!("doctest/mod.toml"); }
+/// // In your mod, the SDK makes `src/protocol.rs` from `protocol.proto`. In that
+/// // file, `service Server { rpc Open(OpenRequest) returns (Latch); }` is the
+/// // declaration. The message type of the request has the word `Request` at the end.
 /// async fn shove(force: u32) -> bool {
-///     match request(&protocol::OpenRequest { force }).await {
+///     match (protocol::OpenRequest { force }).send().await {
 ///         Ok(latch) => latch.open,
 ///         Err(e) => {
 ///             log::error!("the server did not answer: {e}");
@@ -131,11 +129,11 @@ pub(crate) fn configured_response(name: &'static str) -> Option<Vec<u8>> {
 ///     }
 /// }
 ///
-/// // No server half stands up in this test, so the test answers.
+/// // No server half operates in this test. Thus the test gives the reply.
 /// set_response::<protocol::OpenRequest>(protocol::Latch { open: true });
 ///
 /// assert!(block_on(shove(1)));
-/// // The request is recorded either way, so what was asked stays assertable.
+/// // `ironlark::testing` records the request in all conditions. Thus the test can examine it.
 /// let asked = take_requests();
 /// assert_eq!(asked.len(), 1);
 /// assert_eq!(asked[0].name, "open");
@@ -155,7 +153,7 @@ pub fn set_response<R: RequestSpec>(response: R::Response) {
 
 /// Drains the requests the code under test made.
 ///
-/// Every [`request`](crate::client::request) since the last drain, in order, as
+/// Each request that the code sent after the last drain, in their sequence, as
 /// [`MadeRequest`] rows, whether the answer came from [`set_response`], from a
 /// registered handler, or was a refusal. The buffer is emptied, so a second
 /// call answers with what has happened since.
@@ -166,11 +164,11 @@ pub fn set_response<R: RequestSpec>(response: R::Response) {
 /// ```
 /// use ironlark::client::prelude::*;
 /// use ironlark::testing::{block_on, set_response, take_requests};
-/// # mod protocol { ironlark::protocol!("doctest/protocol.proto"); }
+/// # mod protocol { ironlark::declares!("doctest/mod.toml"); }
 /// set_response::<protocol::OpenRequest>(protocol::Latch { open: true });
 ///
 /// block_on(async {
-///     let _ = request(&protocol::OpenRequest { force: 3 }).await;
+///     let _ = protocol::OpenRequest { force: 3 }.send().await;
 /// });
 ///
 /// let asked = take_requests();

@@ -6,14 +6,15 @@
 /// are one fact with three values, and an author writes it as the single token
 /// of `option (ironlark.signal)` in the mod's `protocol.proto`. It reaches Rust
 /// as [`SignalSpec::Audience`](super::SignalSpec::Audience), written by
-/// [`protocol!`](macro@crate::protocol).
+/// [`declares!`](crate::declares).
 ///
-/// It is a TYPE rather than a value, because a bound reads a type and cannot
-/// read a constant. [`signal_to`](crate::server::signal_to)
-/// asks for [`Clients`] and nothing else, so narrowing a raise that never
-/// leaves a bus is a compile error rather than a refusal met once a session is
-/// running. [`client::signal`](crate::client::signal) asks for [`ClientMods`]
-/// the same way.
+/// It is a type and not a value, because a limit on a function can examine a
+/// type. [`SendSignalTo::send_to`](crate::server::SendSignalTo::send_to) accepts
+/// only [`Clients`], and
+/// [`client::SendSignal::send`](crate::client::SendSignal::send) accepts only
+/// [`ClientMods`]. Thus a signal with an incorrect `Audience` is a compile error,
+/// and not an error during a session. [`SentByServer`], [`SentByClient`] and
+/// [`SentToOnePlayer`] are these limits.
 ///
 /// The trait is sealed. The three types below are the whole set, because the
 /// schema's own enum is closed and a fourth would be a platform change rather
@@ -21,13 +22,13 @@
 ///
 /// ```
 /// use ironlark::protocol::{Clients, SignalSpec};
-/// # mod protocol { ironlark::protocol!("doctest/protocol.proto"); }
-/// // The hidden line above is `ironlark::protocol!("../protocol.proto")` as a
-/// // real mod writes it, over the door schema whose `message Latch` carries
-/// // `option (ironlark.signal) = CLIENTS`.
+/// # mod protocol { ironlark::declares!("doctest/mod.toml"); }
+/// // The line above that the page does not show is
+/// // `mod protocol { ironlark::declares!(); }`, as a mod writes it. In the schema
+/// // of this example, `message Latch` has `option (ironlark.signal) = CLIENTS`.
 ///
-/// // A helper that will only take a signal that crosses the network, written
-/// // with the same bound the narrowed raise uses.
+/// // A function that accepts only a signal that goes from the server to the
+/// // clients. `send_to` has the same limit.
 /// fn only_crossing<S: SignalSpec<Audience = Clients>>() -> &'static str {
 ///     S::NAME
 /// }
@@ -47,7 +48,7 @@ pub trait Audience: sealed::Sealed {}
 /// It is one of the three markers [`Audience`] admits, and a marker is a type a
 /// declaration names rather than a value a call site passes. An author writes it
 /// as `option (ironlark.signal) = SERVER_MODS;` on the message in the mod's
-/// `protocol.proto`, and [`protocol!`](macro@crate::protocol) turns that line
+/// `protocol.proto`, and [`declares!`](crate::declares) turns that line
 /// into `type Audience = ServerMods` on the payload type's
 /// [`SignalSpec`](super::SignalSpec) impl. The option line is what declares a
 /// signal at all, so it is always written, value included.
@@ -58,39 +59,40 @@ pub trait Audience: sealed::Sealed {}
 /// either mod importing the other's code. A client half is told by a separate
 /// raise carrying [`Clients`].
 ///
-/// [`server::signal`](crate::server::signal) is the verb. There is no narrowed
-/// form: [`signal_to`](crate::server::signal_to) addresses one participant's
-/// machine, and this announcement reaches no machine, so that verb's bound asks
-/// for [`Clients`] and this marker fails to satisfy it while the mod compiles.
-/// [`observe`](super::SignalSpec::observe) in a server half is the receiving
-/// end.
+/// A server half sends it with the method
+/// [`send`](crate::server::SendSignal::send) of the message. It does not
+/// go to one player with
+/// [`SendSignalTo::send_to`](crate::server::SendSignalTo::send_to), because it
+/// does not go to a client. That is a compile error. A server half gets it with
+/// [`observe`](super::SignalSpec::observe).
 ///
 /// ```
 /// use ironlark::server::prelude::*;
 /// use ironlark::protocol::{ServerMods, SignalSpec};
-/// # mod protocol { ironlark::protocol!("doctest/protocol.proto"); }
-/// // The hidden line is `ironlark::protocol!("../protocol.proto")` as a mod
-/// // writes it, over the door schema:
+/// # mod protocol { ironlark::declares!("doctest/mod.toml"); }
+/// // The line that the page does not show is
+/// // `mod protocol { ironlark::declares!(); }`, as a mod writes it. The schema of
+/// // this example has:
 /// //
-/// //     message Opened {
-/// //       option (ironlark.signal) = SERVER_MODS;
-/// //       string name = 1;
-/// //     }
+/// // `message Opened {`
+/// // `option (ironlark.signal) = SERVER_MODS;`
+/// // `string name = 1;`
+/// // `}`
 /// //
-/// // Out comes `protocol::Opened`, carrying this marker. `signal`, `Context`
-/// // and `Player` are the server prelude's.
+/// // The result is `protocol::Opened`, with the `Audience` type `ServerMods`.
+/// // `SendSignal` comes from the server `prelude`.
 ///
-/// // The same shape a verb's bound is written in, which is the whole reason
-/// // the audience is a type: this is resolved by the compiler.
+/// // A verb of the SDK uses the same `SignalSpec<Audience = ServerMods>` form. The
+/// // `Audience` is a type because the compiler can then examine it.
 /// fn on_the_server_bus<S: SignalSpec<Audience = ServerMods>>() -> &'static str {
 ///     S::NAME
 /// }
 /// assert_eq!(on_the_server_bus::<protocol::Opened>(), "opened");
 ///
-/// // The author's own line. The payload is the whole argument, and the verb
-/// // reads the audience off it.
+/// // The line of the author. The message is the only value, and the verb reads the
+/// // `Audience` from its type.
 /// fn say_it_opened(name: String) {
-///     if let Err(e) = signal(&protocol::Opened { name }) {
+///     if let Err(e) = (protocol::Opened { name }).send() {
 ///         log::warn!("no other server half heard the door: {e}");
 ///     }
 /// }
@@ -98,16 +100,17 @@ pub trait Audience: sealed::Sealed {}
 ///
 /// # Nothing refuses
 ///
-/// It is a type, and the one place it is read is a bound, so a wrong audience is
-/// a compile error at the verb rather than a refusal met mid-session. What can
-/// refuse belongs to two other places. A client half that resolves this name is
-/// turned down by the host, because the client realm neither raises nor hears a
-/// server-bus signal. And a declaration pairing this marker with
-/// `option (ironlark.transit.keep) = NEWEST;` is refused as declared and not
-/// served: supersession is carried by the network path, which a bus signal never
-/// takes. Both arrive the first time the name is resolved, which is the
-/// [`observe`](super::SignalSpec::observe) for a name this half hears and the
-/// first raise otherwise, rather than partway through a session.
+/// It is a type, and only a limit on a function examines it. Thus an incorrect
+/// `Audience` is a compile error. Two errors come from the host:
+///
+/// - A client half that uses this name gets an error, because a client half
+///   does not send or get a signal of the server halves.
+/// - The host does not accept a declaration of this `Audience` with
+///   `option (ironlark.transit.keep) = NEWEST;`. Only a signal to the clients
+///   can replace a signal that the host did not send yet.
+///
+/// The two errors come at the first use of the name: the first
+/// [`observe`](super::SignalSpec::observe) or the first send.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ServerMods;
 
@@ -117,46 +120,47 @@ pub struct ServerMods;
 /// It is one of the three markers [`Audience`] admits, and a marker is a type a
 /// declaration names rather than a value a call site passes. An author writes it
 /// as `option (ironlark.signal) = CLIENT_MODS;` on the message in the mod's
-/// `protocol.proto`, and [`protocol!`](macro@crate::protocol) turns that line
+/// `protocol.proto`, and [`declares!`](crate::declares) turns that line
 /// into `type Audience = ClientMods` on the payload type's
 /// [`SignalSpec`](super::SignalSpec) impl.
 ///
 /// It is the one audience a client half may raise. The announcement reaches the
 /// client halves on this one machine that observed the name and goes no further:
 /// no other participant hears it, and no server half does. What it is for is two
-/// client halves that should not name each other, an overlay painting what a
+/// client halves that should not name each other, a [`ui`](crate::client::ui) mod painting what a
 /// gameplay mod noticed, without either taking the other as a dependency.
 ///
-/// [`client::signal`](crate::client::signal) is the verb, and its bound is this
-/// marker, so a payload declared for any other audience fails to compile there.
-/// [`observe`](super::SignalSpec::observe) in a client half is the receiving
-/// end. Reaching another participant's machine is the authority's act
-/// and is declared [`Clients`] instead.
+/// A client half sends it with
+/// [`client::SendSignal::send`](crate::client::SendSignal::send), and that
+/// method accepts only this `Audience`. A client half gets it with
+/// [`observe`](super::SignalSpec::observe). Only the server half sends a signal
+/// to the machine of a different player, with the `Audience` [`Clients`].
 ///
 /// ```
 /// use ironlark::client::prelude::*;
 /// use ironlark::protocol::{ClientMods, SignalSpec};
-/// # mod protocol { ironlark::protocol!("doctest/protocol.proto"); }
-/// // The hidden line is `ironlark::protocol!("../protocol.proto")` as a mod
-/// // writes it, over the door schema:
+/// # mod protocol { ironlark::declares!("doctest/mod.toml"); }
+/// // The line that the page does not show is
+/// // `mod protocol { ironlark::declares!(); }`, as a mod writes it. The schema of
+/// // this example has:
 /// //
-/// //     message Aimed {
-/// //       option (ironlark.signal) = CLIENT_MODS;
-/// //       string at = 1;
-/// //     }
+/// // `message Aimed {`
+/// // `option (ironlark.signal) = CLIENT_MODS;`
+/// // `string at = 1;`
+/// // `}`
 /// //
-/// // Out comes `protocol::Aimed`, carrying this marker. `signal` is the client
-/// // prelude's, and its bound is the one written below.
+/// // The result is `protocol::Aimed`, with the `Audience` type `ClientMods`.
+/// // `SendSignal` comes from the client `prelude`, and the code below writes the same limit.
 ///
-/// // The verb's own bound, written out. The compiler answers it.
+/// // The `Audience` limit of the verb, written here. The compiler examines it.
 /// fn stays_on_this_machine<S: SignalSpec<Audience = ClientMods>>() -> &'static str {
 ///     S::NAME
 /// }
 /// assert_eq!(stays_on_this_machine::<protocol::Aimed>(), "aimed");
 ///
-/// // What the author writes: the payload, and nothing about where it goes.
+/// // The author writes the message, and no data about where it goes.
 /// fn tell_the_overlay(at: String) {
-///     if let Err(e) = signal(&protocol::Aimed { at }) {
+///     if let Err(e) = (protocol::Aimed { at }).send() {
 ///         log::warn!("nothing on this machine heard it: {e}");
 ///     }
 /// }
@@ -164,15 +168,11 @@ pub struct ServerMods;
 ///
 /// # Nothing refuses
 ///
-/// It is a type, and the one place it is read is a bound, so a wrong audience is
-/// a compile error at the verb. Two refusals sit elsewhere. A server half is not
-/// stopped by the compiler from handing one of these to
-/// [`server::signal`](crate::server::signal), whose bound is open, and the host
-/// refuses it as [`Refused`](crate::ErrorKind::Refused) at the first resolve,
-/// naming the realm that does raise it. And a declaration pairing this marker
-/// with `option (ironlark.transit.keep) = NEWEST;` is refused as declared and
-/// not served, because supersession is carried by the network path and this
-/// announcement never takes one.
+/// It is a type, and only a limit on a function examines it. Thus an incorrect
+/// `Audience` is a compile error, also for a server half that sends this
+/// signal ([`SentByServer`]). The host does not accept a declaration of this
+/// `Audience` with `option (ironlark.transit.keep) = NEWEST;`. Only a signal to
+/// the clients can replace a signal that the host did not send yet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ClientMods;
 
@@ -182,7 +182,7 @@ pub struct ClientMods;
 /// It is one of the three markers [`Audience`] admits, and a marker is a type a
 /// declaration names rather than a value a call site passes. An author writes it
 /// as `option (ironlark.signal) = CLIENTS;` on the message in the mod's
-/// `protocol.proto`, and [`protocol!`](macro@crate::protocol) turns that line
+/// `protocol.proto`, and [`declares!`](crate::declares) turns that line
 /// into `type Audience = Clients` on the payload type's
 /// [`SignalSpec`](super::SignalSpec) impl.
 ///
@@ -192,14 +192,13 @@ pub struct ClientMods;
 /// compile against the same `protocol.proto`, so the type at both ends is one
 /// type.
 ///
-/// Two verbs take it, and they are one announcement differing in reach.
-/// [`server::signal`](crate::server::signal) reaches every participant.
-/// [`signal_to`](crate::server::signal_to) narrows the same payload to one
-/// participant's machine, which is what a joiner needs, and its bound asks for
-/// this marker alone. That bound is the mechanism the marker exists for: a
-/// narrowed raise of an announcement that never leaves a bus would be
-/// meaningless, so it is a compile error rather than a refusal met once a
-/// session is running.
+/// A server half sends it with two methods.
+/// [`server::SendSignal::send`](crate::server::SendSignal::send) sends it to
+/// all players.
+/// [`SendSignalTo::send_to`](crate::server::SendSignalTo::send_to) sends it to
+/// one player, for example a player who connects. `send_to` accepts only this
+/// `Audience`, because a signal of a different `Audience` does not go to a
+/// client.
 ///
 /// It is also the one audience that may declare supersession. A message adding
 /// `option (ironlark.transit.keep) = NEWEST;` tells the host a newer raise may
@@ -213,38 +212,37 @@ pub struct ClientMods;
 /// ```
 /// use ironlark::server::prelude::*;
 /// use ironlark::protocol::{Clients, SignalSpec};
-/// # mod protocol { ironlark::protocol!("doctest/protocol.proto"); }
-/// // The hidden line is `ironlark::protocol!("../protocol.proto")` as a mod
-/// // writes it, over the door schema:
+/// # mod protocol { ironlark::declares!("doctest/mod.toml"); }
+/// // The line that the page does not show is
+/// // `mod protocol { ironlark::declares!(); }`, as a mod writes it. The schema of
+/// // this example has:
 /// //
-/// //     message Latch {
-/// //       option (ironlark.signal) = CLIENTS;
-/// //       bool open = 1;
-/// //     }
+/// // `message Latch {`
+/// // `option (ironlark.signal) = CLIENTS;`
+/// // `bool open = 1;`
+/// // `}`
 /// //
-/// // Out comes `protocol::Latch`, carrying this marker. `signal`, `signal_to`,
-/// // `SessionId`, `Context`, `Player` and `ServerMod` are the server prelude's.
+/// // The result is `protocol::Latch`, with the `Audience` type `Clients`. `SendSignal`,
+/// // `SendSignalTo`, `Context` and `Player` come from the server `prelude`.
 ///
-/// // The bound `signal_to` is declared with, written out here.
+/// ironlark::server::hooks!(on_join);
+///
+/// // `send_to` uses a limit of this `Audience`. Here it is written out.
 /// fn crosses_the_network<S: SignalSpec<Audience = Clients>>() -> &'static str {
 ///     S::NAME
 /// }
 /// assert_eq!(crosses_the_network::<protocol::Latch>(), "latch");
 ///
-/// struct Door;
-///
-/// impl ServerMod for Door {
-///     async fn on_join(_ctx: Context, player: Player) {
-///         // The arrival missed every raise so far, so it is told alone.
-///         if let Err(e) = signal_to(player.session(), &protocol::Latch { open: false }) {
-///             log::warn!("the joiner was not told the door state: {e}");
-///         }
+/// async fn on_join(_ctx: Context, player: Player) {
+///     // The new player did not get the signals that the mod sent before. Thus the mod tells only that player.
+///     if let Err(e) = (protocol::Latch { open: false }).send_to(player) {
+///         log::warn!("the joiner was not told the door state: {e}");
 ///     }
 /// }
 ///
-/// // The same payload, and now every screen in the session.
+/// // The same message, and this time to all screens in the session.
 /// fn tell_everyone(open: bool) {
-///     if let Err(e) = signal(&protocol::Latch { open }) {
+///     if let Err(e) = (protocol::Latch { open }).send() {
 ///         log::warn!("no screen was told the door moved: {e}");
 ///     }
 /// }
@@ -252,19 +250,109 @@ pub struct ClientMods;
 ///
 /// # Nothing refuses
 ///
-/// It is a type, and the one place it is read is a bound, so a wrong audience is
-/// a compile error at the verb. A client half handing one of these to
-/// [`client::signal`](crate::client::signal) is the case that bound catches:
-/// crossing the network is the authority's act, and a client half has no verb
-/// that spells it. Every run-time refusal a raise can meet belongs to the verb
-/// that read this marker, and [`server::signal`](crate::server::signal) names
-/// them.
+/// It is a type, and only a limit on a function examines it. Thus a client half
+/// that sends this signal gets a compile error ([`SentByClient`]). Only the
+/// server half sends a signal to a different machine. The page of
+/// [`server::SendSignal`](crate::server::SendSignal) gives the errors of a send.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Clients;
 
 impl Audience for ServerMods {}
 impl Audience for ClientMods {}
 impl Audience for Clients {}
+
+/// An [`Audience`] that a server half sends to: [`ServerMods`] and [`Clients`].
+///
+/// [`server::SendSignal::send`](crate::server::SendSignal::send) accepts only a
+/// signal whose audience has this trait. A server half that sends a signal for
+/// [`ClientMods`] gets a compile error with this text.
+///
+/// A function of a mod can have the same limit:
+///
+/// ```
+/// use ironlark::protocol::{SentByServer, SignalSpec};
+/// use ironlark::server::SendSignal;
+///
+/// // A lift sends each signal two times. The function accepts each signal that a server
+/// // half can send.
+/// fn send_two_times<S: SignalSpec>(signal: &S) -> ironlark::Result<()>
+/// where
+///     S::Audience: SentByServer,
+/// {
+///     signal.send()?;
+///     signal.send()
+/// }
+/// ```
+#[diagnostic::on_unimplemented(
+    message = "a server half does not send a signal for `{Self}`",
+    label = "only a client half sends this signal",
+    note = "a server half sends a signal for `ServerMods` or `Clients`. Send this signal from the client half, or change its `option (ironlark.signal)` line in `protocol.proto`"
+)]
+pub trait SentByServer: Audience {}
+
+/// The one [`Audience`] that a client half sends to: [`ClientMods`].
+///
+/// [`client::SendSignal::send`](crate::client::SendSignal::send) accepts only a
+/// signal whose audience has this trait. A client half that sends a signal for
+/// a different audience gets a compile error with this text.
+///
+/// A function of a mod can have the same limit:
+///
+/// ```
+/// use ironlark::client::SendSignal;
+/// use ironlark::protocol::{SentByClient, SignalSpec};
+///
+/// // A lamp sends each signal two times. The function accepts each signal that a client
+/// // half can send.
+/// fn send_two_times<S: SignalSpec>(signal: &S) -> ironlark::Result<()>
+/// where
+///     S::Audience: SentByClient,
+/// {
+///     signal.send()?;
+///     signal.send()
+/// }
+/// ```
+#[diagnostic::on_unimplemented(
+    message = "a client half does not send a signal for `{Self}`",
+    label = "only the server half sends this signal",
+    note = "a client half sends only a signal for `ClientMods`. To change the world, send a request to the server half"
+)]
+pub trait SentByClient: Audience {}
+
+/// The one [`Audience`] that a signal to one player can have: [`Clients`].
+///
+/// [`SendSignalTo::send_to`](crate::server::SendSignalTo::send_to) accepts only
+/// a signal whose audience has this trait. A signal for a different audience
+/// does not go to a client, thus it has no player to go to.
+///
+/// A function of a mod can have the same limit:
+///
+/// ```
+/// use ironlark::protocol::{SentToOnePlayer, SignalSpec};
+/// use ironlark::server::{Player, SendSignalTo};
+///
+/// // A quiz tells each player in a list the same fact.
+/// fn tell_each<S: SignalSpec>(signal: &S, players: &[Player]) -> ironlark::Result<()>
+/// where
+///     S::Audience: SentToOnePlayer,
+/// {
+///     for player in players {
+///         signal.send_to(player)?;
+///     }
+///     Ok(())
+/// }
+/// ```
+#[diagnostic::on_unimplemented(
+    message = "`send_to` does not send a signal for `{Self}`",
+    label = "this signal does not go to the clients",
+    note = "`send_to` sends a signal for `Clients` to one player. Use `send` for this signal"
+)]
+pub trait SentToOnePlayer: Audience {}
+
+impl SentByServer for ServerMods {}
+impl SentByServer for Clients {}
+impl SentByClient for ClientMods {}
+impl SentToOnePlayer for Clients {}
 
 mod sealed {
     pub trait Sealed {}

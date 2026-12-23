@@ -7,8 +7,8 @@ thread_local! {
     static LOGS: RefCell<Vec<(Level, String)>> = const { RefCell::new(Vec::new()) };
 }
 
-pub(crate) fn record_log(level: Level, msg: &str) {
-    LOGS.with(|l| l.borrow_mut().push((level, msg.to_string())));
+pub(crate) fn record_log(level: Level, message: &str) {
+    LOGS.with(|l| l.borrow_mut().push((level, message.to_string())));
 }
 
 /// Points the `log` facade at the buffer [`take_logs`] drains.
@@ -39,7 +39,7 @@ pub(crate) fn record_log(level: Level, msg: &str) {
 /// use ironlark::testing::{block_on, install_logger, take_logs};
 /// use log::Level;
 ///
-/// // Call it once, before the handler under test runs.
+/// // Do this one time, before the hook that you test starts.
 /// install_logger();
 ///
 /// async fn announce() {
@@ -48,7 +48,7 @@ pub(crate) fn record_log(level: Level, msg: &str) {
 ///
 /// block_on(announce());
 ///
-/// // The whole line compared whole: the level and the text are one record.
+/// // The test compares all of the line. The level and the text are one record.
 /// assert_eq!(
 ///     take_logs(),
 ///     vec![(Level::Info, "the door opened".to_string())],
@@ -74,7 +74,7 @@ pub fn install_logger() {
 /// use ironlark::testing::{install_logger, take_logs};
 /// use log::Level;
 ///
-/// // Without this the facade discards the line and the drain answers empty.
+/// // If you do not do this, `log` ignores the line and `take_logs` gives an empty list.
 /// install_logger();
 /// log::warn!("the door is stuck");
 ///

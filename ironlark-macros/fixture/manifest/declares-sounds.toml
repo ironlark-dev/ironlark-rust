@@ -1,0 +1,5 @@
+# refused: each sound is a [[declares.sound]] block
+[mod]
+version = "0.1.0"
+[declares]
+sounds = ["press"]

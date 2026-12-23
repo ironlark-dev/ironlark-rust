@@ -1,0 +1,8 @@
+# refused: write bone-map = "<id>"
+[mod]
+version = "0.1.0"
+[[declares.model]]
+id = "door"
+file.path = "door.glb"
+rig-spec = "hinge"
+bone-map.family = "mixamo"

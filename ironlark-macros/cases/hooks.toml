@@ -1,0 +1,76 @@
+# Manifests with the hooks of a half, each with the answer that the SDK and the engine give. A
+# refusal with `says` gives that text in the two readers.
+
+[[case]]
+answer = "accepted"
+manifest = '''
+[mod]
+version = "0.1.0"
+
+[declares.client]
+input-hooks = [
+  { id = "use-door", default-bindings = ["key:f5", "pad:north"] },
+  { id = "latch" },
+]
+'''
+
+[[case]]
+answer = "refused"
+says = "[declares.server] has a hooks list, which a manifest does not have now; remove the line: ironlark::server::hooks!(..) in the code of the half names its hooks"
+manifest = '''
+[mod]
+version = "0.1.0"
+
+[declares.server]
+hooks = ["on_join"]
+'''
+
+[[case]]
+answer = "refused"
+says = "[declares.client] has a hooks list, which a manifest does not have now; remove the line: ironlark::client::hooks!(..) in the code of the half names its hooks"
+manifest = '''
+[mod]
+version = "0.1.0"
+
+[declares.client]
+hooks = []
+input-hooks = [
+  { id = "use-door" },
+]
+'''
+
+[[case]]
+answer = "refused"
+manifest = '''
+[mod]
+version = "0.1.0"
+
+[declares.server]
+input-hooks = [
+  { id = "use-door", default-bindings = ["key:f5"] },
+]
+'''
+
+[[case]]
+answer = "refused"
+manifest = '''
+[mod]
+version = "0.1.0"
+
+[declares.client]
+input-hooks = [
+  { id = "sweep", every = "1s" },
+]
+'''
+
+[[case]]
+answer = "refused"
+manifest = '''
+[mod]
+version = "0.1.0"
+
+[declares.client]
+input-hooks = [
+  { id = "on-tick" },
+]
+'''

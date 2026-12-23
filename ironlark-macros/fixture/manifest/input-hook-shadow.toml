@@ -1,0 +1,5 @@
+# refused: shadows the engine hook 'on_tick'
+[mod]
+version = "0.1.0"
+[declares.client]
+input-hooks = [ { id = "on-tick" } ]

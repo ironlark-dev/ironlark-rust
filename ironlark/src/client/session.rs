@@ -1,32 +1,95 @@
-//! Who is connected, and what the server says about one of them.
+//! The players in the session, as the client half reads them.
 //!
-//! The same table the server realm's own
-//! [`session`](crate::server::session) reads. The server states a
-//! participant's facts as it admits them and restates them on every
-//! change, and each machine's copy follows those announcements.
-//! [`participants`] lists who is here, [`name_of`] answers the one fact a
-//! half that labels a body wants, and [`get_all`] answers every fact.
-//!
-//! A name is not an identity. Two participants may carry the same one and
-//! either can change mid-session, so address anyone by their
-//! [`SessionId`](crate::SessionId) and show the name only where a human
-//! reads it.
-//!
-//! Each call crosses into the host and allocates, so read on the change
-//! and keep the answer. A read of the whole table once per frame is the
-//! shape to avoid.
+//! Each function is one operation in the host. A [`Player`] keeps its name
+//! and its account, thus a read of a field is not an operation in the host.
 //!
 //! ```
-//! // The prelude mints Context, the session module and the ui module.
 //! use ironlark::client::prelude::*;
-//! # use ironlark::SessionId;
 //!
-//! // Read on the change, and paint what was read.
-//! async fn label(who: SessionId) {
-//!     if let Some(name) = session::name_of(who).await {
-//!         ui::set_overlay_text(&name);
-//!     }
+//! // A lobby shows how many players wait. `Result` and `session` come from the
+//! // `prelude` import above.
+//! async fn waiting() -> Result<usize> {
+//!     Ok(session::players().await?.len())
 //! }
 //! ```
 
-pub use crate::shared::session::{get_all, name_of, participants};
+use super::Player;
+use crate::error::Result;
+use crate::ids::SessionId;
+
+/// Each player who is in the session at this time, in the sequence of the
+/// session numbers.
+///
+/// One operation in the host gives the full list. A player can come or go
+/// after the client half gets the list.
+///
+/// ```
+/// use ironlark::client::prelude::*;
+///
+/// // A mod gets the numbers of some players in a message, and shows their
+/// // names. `SessionId`, `Result`, `ui` and `session` come from the `prelude`
+/// // import above.
+/// async fn show(numbers: &[SessionId]) -> Result<()> {
+///     let players = session::players().await?;
+///     let mut text = String::new();
+///     for number in numbers {
+///         if let Some(player) = players.iter().find(|player| player.session_id == *number) {
+///             text.push_str(&player.name);
+///             text.push('\n');
+///         }
+///     }
+///     ui::set_overlay_text(&text);
+///     Ok(())
+/// }
+/// ```
+///
+/// # Errors
+///
+/// [`Other`](crate::ErrorKind::Other) when the host cannot read the session.
+pub async fn players() -> Result<Vec<Player>> {
+    crate::host::session::players(Player::new).await
+}
+
+/// The player with the number `session_id`.
+///
+/// A message keeps a [`SessionId`], and this function gives the `Player`
+/// again. It is one operation in the host.
+///
+/// ```
+/// use ironlark::client::prelude::*;
+///
+/// // A message of the race tells the number of the player who is first.
+/// // `Entity`, `SessionId`, `Result` and `session` come from the `prelude` import above.
+/// async fn leader_body(leader: SessionId) -> Result<Option<Entity>> {
+///     session::player_by_session_id(leader).await?.body().await
+/// }
+/// ```
+///
+/// # Errors
+///
+/// - [`Gone`](crate::ErrorKind::Gone) when no player in the session has the
+///   number `session_id`, for example after the player went out.
+/// - [`Other`](crate::ErrorKind::Other) when the host cannot read the session.
+pub async fn player_by_session_id(session_id: SessionId) -> Result<Player> {
+    crate::host::session::player_by_session_id(session_id, Player::new).await
+}
+
+/// The player of this client, or `None` before the server gives this
+/// client its player.
+///
+/// It is one operation in the host, with no wait for the world. The player
+/// does not change while this client is in the session. Thus a mod can
+/// keep it in a [`State`](crate::State) value after the first read.
+///
+/// ```
+/// use ironlark::client::prelude::*;
+///
+/// // A mod shows a line only for the player of this client. `session` and
+/// // `SessionId` come from the `prelude` import above.
+/// fn is_this_client(leader: SessionId) -> bool {
+///     session::local_player().is_some_and(|me| me.session_id == leader)
+/// }
+/// ```
+pub fn local_player() -> Option<Player> {
+    crate::host::session::local_player(Player::new)
+}

@@ -1,0 +1,7 @@
+# refused: an archetype is named 'crate_1'; a declared id is
+[mod]
+version = "0.1.0"
+[[declares.archetype]]
+id = "crate_1"
+shape.kind = "box"
+shape.size = [1.0, 1.0, 1.0]

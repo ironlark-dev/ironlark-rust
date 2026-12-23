@@ -1,0 +1,9 @@
+[mod]
+version = "0.1.0"
+
+[[declares.animation]]
+id = "walking"
+file.path = "walking.glb"
+
+[[declares.animation]]
+file.path = "nameless.glb"

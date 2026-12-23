@@ -9,25 +9,26 @@
 /// changes when the transport does.
 ///
 /// It reaches Rust as [`SignalSpec::TRANSIT`](super::SignalSpec::TRANSIT),
-/// written by [`protocol!`](macro@crate::protocol) from
+/// written by [`declares!`](crate::declares) from
 /// `option (ironlark.transit.keep)` and `option (ironlark.transit.order)`.
 ///
 /// ```
 /// use ironlark::protocol::{Keep, Order, SignalSpec, Transit};
-/// # mod protocol { ironlark::protocol!("doctest/protocol.proto"); }
-/// // The hidden line is `ironlark::protocol!("../protocol.proto")` over the
-/// // door schema. `message Positions` there carries
+/// # mod protocol { ironlark::declares!("doctest/mod.toml"); }
+/// // The line that the page does not show is
+/// // `mod protocol { ironlark::declares!(); }` for the schema of this example.
+/// // In it, `message Positions` has these lines
 /// //
-/// //     option (ironlark.signal) = CLIENTS;
-/// //     option (ironlark.transit.keep) = NEWEST;
+/// // `option (ironlark.signal) = CLIENTS;`
+/// // `option (ironlark.transit.keep) = NEWEST;`
 /// //
-/// // and `message Latch` states no axis at all.
+/// // and `message Latch` does not write an `ironlark.transit` line.
 /// assert_eq!(
 ///     <protocol::Positions as SignalSpec>::TRANSIT,
 ///     Transit { keep: Keep::Newest, order: Order::InOrder },
 /// );
 ///
-/// // What a declaration writing no axis gets.
+/// // The result for a declaration that does not write an `ironlark.transit` line.
 /// assert_eq!(
 ///     <protocol::Latch as SignalSpec>::TRANSIT,
 ///     Transit { keep: Keep::KeepAll, order: Order::InOrder },
@@ -57,7 +58,7 @@ pub struct Transit {
 ///
 /// ```
 /// use ironlark::protocol::{Keep, SignalSpec};
-/// # mod protocol { ironlark::protocol!("doctest/protocol.proto"); }
+/// # mod protocol { ironlark::declares!("doctest/mod.toml"); }
 /// // `message Positions` writes `option (ironlark.transit.keep) = NEWEST;`.
 /// assert_eq!(
 ///     <protocol::Positions as SignalSpec>::TRANSIT.keep,
@@ -73,8 +74,8 @@ pub struct Transit {
 /// refused by name when the mod loads: there is no supersession to perform on a
 /// raise that is delivered in process. And a superseding raise rides a path
 /// where one message cannot be split, so its size budget is the smaller of the
-/// two and a payload over it is refused at the raise by
-/// [`signal`](crate::server::signal), which says so on its page.
+/// two. [`SendSignal::send`](crate::server::SendSignal::send) gives an error
+/// for a message that is larger than that limit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Keep {
     /// Every raise is delivered. The zero value and the default.
@@ -92,8 +93,8 @@ pub enum Keep {
 ///
 /// ```
 /// use ironlark::protocol::{Order, SignalSpec};
-/// # mod protocol { ironlark::protocol!("doctest/protocol.proto"); }
-/// // No door signal writes the axis, so every one of them is in raise order.
+/// # mod protocol { ironlark::declares!("doctest/mod.toml"); }
+/// // No signal of this example writes `order`. Thus they all come in the sequence that the mod sent them.
 /// assert_eq!(
 ///     <protocol::Latch as SignalSpec>::TRANSIT.order,
 ///     Order::InOrder,

@@ -1,10 +1,11 @@
 mod protocol {
-    ironlark::protocol!("../protocol.proto");
-    ironlark::declares!("../mod.toml");
+    ironlark::declares!();
 }
 
 use ironlark::server::prelude::*;
 use protocol::{AdvanceRequest, Value};
+
+ironlark::server::hooks!(init, on_join);
 
 /// The most one ask may move the value, so a refusal is part of what this
 /// example shows.
@@ -14,17 +15,12 @@ ironlark::state! {
     static VALUE: u32 = 0;
 }
 
-struct Echo;
+async fn init() {
+    AdvanceRequest::respond(advance);
+}
 
-#[ironlark::hooks("../mod.toml")]
-impl ServerMod for Echo {
-    async fn init() {
-        AdvanceRequest::respond(advance);
-    }
-
-    async fn on_join(ctx: Context, player: Player) {
-        log::info!("{player} joined the echo chamber on tick {}", ctx.raised_at);
-    }
+async fn on_join(ctx: Context, player: Player) {
+    log::info!("{player} joined the echo chamber on tick {}", ctx.raised_at);
 }
 
 async fn advance(_ctx: Context, _caller: Player, ask: AdvanceRequest) -> Result<Value, Refusal> {
@@ -33,7 +29,7 @@ async fn advance(_ctx: Context, _caller: Player, ask: AdvanceRequest) -> Result<
     }
     let value = VALUE.get() + ask.amount;
     VALUE.set(value);
-    if let Err(e) = signal(&Value { value }) {
+    if let Err(e) = (Value { value }).send() {
         log::warn!("echo: the new value did not go out: {e}");
     }
     if let Err(e) = audio::play(protocol::sound::Ping, SoundBus::Effects).await {
@@ -41,8 +37,6 @@ async fn advance(_ctx: Context, _caller: Player, ask: AdvanceRequest) -> Result<
     }
     Ok(Value { value })
 }
-
-ironlark::export_server!(Echo);
 
 #[cfg(test)]
 mod tests {
@@ -55,7 +49,7 @@ mod tests {
     }
 
     fn caller(session: u64) -> Player {
-        FakePlayer::new(SessionId::new(session)).into_player()
+        FakePlayer::new(SessionId::new(session), "Ada").into_player()
     }
 
     #[test]

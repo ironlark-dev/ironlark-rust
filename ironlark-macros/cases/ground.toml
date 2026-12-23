@@ -1,0 +1,388 @@
+# Manifests with a ground group, each with the answer that the SDK and the engine give.
+
+[[case]]
+answer = "accepted"
+manifest = '''
+[mod]
+version = "0.1.0"
+
+[[declares.archetype]]
+id = "walker"
+shape = { kind = "capsule", radius = 0.3, height = 1.8 }
+ground.speed = 4.5
+ground.acceleration = 40.0
+ground.turn-speed = 720.0
+ground.jump-height = 1.2
+ground.step-height = 0.3
+ground.slope-limit = 45.0
+'''
+
+[[case]]
+answer = "accepted"
+manifest = '''
+[mod]
+version = "0.1.0"
+
+[[declares.archetype]]
+id = "walker"
+shape = { kind = "capsule", radius = 0.3, height = 1.8 }
+ground.speed = 4.5
+ground.acceleration = 40.0
+ground.turn-speed = 720.0
+ground.jump-height = 1.2
+ground.step-height = 0.3
+ground.slope-limit = 45.0
+ground.moving-above = 0.5
+ground.still-below = 0.2
+'''
+
+[[case]]
+answer = "accepted"
+manifest = '''
+[mod]
+version = "0.1.0"
+
+[[declares.archetype]]
+id = "walker"
+shape = { kind = "capsule", radius = 0.3, height = 1.8 }
+ground.speed = 4.5
+ground.acceleration = 40.0
+ground.turn-speed = 720.0
+ground.jump-height = 1.2
+ground.step-height = 0.3
+ground.slope-limit = 45.0
+ground.moving-above = 0.5
+'''
+
+[[case]]
+answer = "accepted"
+manifest = '''
+[mod]
+version = "0.1.0"
+
+[[declares.archetype]]
+id = "walker"
+shape = { kind = "capsule", radius = 0.3, height = 1.8 }
+ground.speed = 4.5
+ground.acceleration = 40.0
+ground.turn-speed = 720.0
+ground.jump-height = 1.2
+ground.step-height = 0.3
+ground.slope-limit = 45.0
+ground.still-below = 0.15
+'''
+
+[[case]]
+answer = "accepted"
+manifest = '''
+[mod]
+version = "0.1.0"
+
+[[declares.archetype]]
+id = "walker"
+shape = { kind = "capsule", radius = 0.3, height = 1.8 }
+ground.speed = 4.5
+ground.acceleration = 40.0
+ground.turn-speed = 720.0
+ground.jump-height = 1.2
+ground.step-height = 0.3
+ground.slope-limit = 45.0
+ground.moving-above = 0.3
+ground.still-below = 0.3
+'''
+
+[[case]]
+answer = "accepted"
+manifest = '''
+[mod]
+version = "0.1.0"
+
+[[declares.archetype]]
+id = "walker"
+shape = { kind = "capsule", radius = 0.3, height = 1.8 }
+ground.speed = 4.5
+ground.acceleration = 40.0
+ground.turn-speed = 720.0
+ground.jump-height = 1.2
+ground.step-height = 0.3
+ground.slope-limit = 45.0
+ground.moving-above = 1
+ground.still-below = 0
+'''
+
+[[case]]
+answer = "accepted"
+manifest = '''
+[mod]
+version = "0.1.0"
+
+[[declares.model]]
+id = "body"
+file.path = "body.glb"
+
+[[declares.archetype]]
+id = "walker"
+model = "body"
+ground.speed = 4.5
+ground.acceleration = 40.0
+ground.turn-speed = 720.0
+ground.jump-height = 1.2
+ground.step-height = 0.3
+ground.slope-limit = 45.0
+ground.still-below = 9.0
+'''
+
+[[case]]
+answer = "accepted"
+manifest = '''
+[mod]
+version = "0.1.0"
+
+[[declares.archetype]]
+id = "walker"
+shape = { kind = "box", size = [1.0, 0.9, 1.0] }
+ground.speed = 4.5
+ground.acceleration = 40.0
+ground.turn-speed = 720.0
+ground.jump-height = 1.2
+ground.step-height = 0.3
+ground.slope-limit = 45.0
+ground.moving-above = 0.1
+'''
+
+[[case]]
+answer = "refused"
+manifest = '''
+[mod]
+version = "0.1.0"
+
+[[declares.archetype]]
+id = "walker"
+shape = { kind = "capsule", radius = 0.3, height = 1.8 }
+ground.speed = 4.5
+ground.acceleration = 40.0
+ground.turn-speed = 720.0
+ground.jump-height = 1.2
+ground.step-height = 0.3
+ground.slope-limit = 45.0
+ground.moving-above = -0.1
+'''
+
+[[case]]
+answer = "refused"
+manifest = '''
+[mod]
+version = "0.1.0"
+
+[[declares.archetype]]
+id = "walker"
+shape = { kind = "capsule", radius = 0.3, height = 1.8 }
+ground.speed = 4.5
+ground.acceleration = 40.0
+ground.turn-speed = 720.0
+ground.jump-height = 1.2
+ground.step-height = 0.3
+ground.slope-limit = 45.0
+ground.still-below = inf
+'''
+
+[[case]]
+answer = "refused"
+manifest = '''
+[mod]
+version = "0.1.0"
+
+[[declares.archetype]]
+id = "walker"
+shape = { kind = "capsule", radius = 0.3, height = 1.8 }
+ground.speed = 4.5
+ground.acceleration = 40.0
+ground.turn-speed = 720.0
+ground.jump-height = 1.2
+ground.step-height = 0.3
+ground.slope-limit = 45.0
+ground.moving-above = nan
+'''
+
+[[case]]
+answer = "refused"
+manifest = '''
+[mod]
+version = "0.1.0"
+
+[[declares.archetype]]
+id = "walker"
+shape = { kind = "capsule", radius = 0.3, height = 1.8 }
+ground.speed = 4.5
+ground.acceleration = 40.0
+ground.turn-speed = 720.0
+ground.jump-height = 1.2
+ground.step-height = 0.3
+ground.slope-limit = 45.0
+ground.moving-above = "fast"
+'''
+
+[[case]]
+answer = "refused"
+manifest = '''
+[mod]
+version = "0.1.0"
+
+[[declares.archetype]]
+id = "walker"
+shape = { kind = "capsule", radius = 0.3, height = 1.8 }
+ground.speed = 4.5
+ground.acceleration = 40.0
+ground.turn-speed = 720.0
+ground.jump-height = 1.2
+ground.step-height = 0.3
+ground.slope-limit = 45.0
+ground.moving-above = 0.3
+ground.still-below = 0.5
+'''
+
+[[case]]
+answer = "refused"
+manifest = '''
+[mod]
+version = "0.1.0"
+
+[[declares.archetype]]
+id = "walker"
+shape = { kind = "capsule", radius = 0.3, height = 1.8 }
+ground.speed = 4.5
+ground.acceleration = 40.0
+ground.turn-speed = 720.0
+ground.jump-height = 1.2
+ground.step-height = 0.3
+ground.slope-limit = 45.0
+ground.moving-above = 0.05
+'''
+
+[[case]]
+answer = "refused"
+manifest = '''
+[mod]
+version = "0.1.0"
+
+[[declares.archetype]]
+id = "walker"
+shape = { kind = "capsule", radius = 0.3, height = 1.8 }
+ground.speed = 4.5
+ground.acceleration = 40.0
+ground.turn-speed = 720.0
+ground.jump-height = 1.2
+ground.step-height = 0.3
+ground.slope-limit = 45.0
+ground.still-below = 0.3
+'''
+
+[[case]]
+answer = "refused"
+manifest = '''
+[mod]
+version = "0.1.0"
+
+[[declares.archetype]]
+id = "walker"
+shape = { kind = "box", size = [1.0, 0.9, 1.0] }
+ground.speed = 4.5
+ground.acceleration = 40.0
+ground.turn-speed = 720.0
+ground.jump-height = 1.2
+ground.step-height = 0.3
+ground.slope-limit = 45.0
+ground.moving-above = 0.04
+'''
+
+[[case]]
+answer = "refused"
+manifest = '''
+[mod]
+version = "0.1.0"
+
+[[declares.model]]
+id = "body"
+file.path = "body.glb"
+
+[[declares.archetype]]
+id = "walker"
+model = "body"
+ground.speed = 4.5
+ground.acceleration = 40.0
+ground.turn-speed = 720.0
+ground.jump-height = 1.2
+ground.step-height = 0.3
+ground.slope-limit = 45.0
+ground.moving-above = 0.3
+ground.still-below = 0.5
+'''
+
+[[case]]
+answer = "refused"
+manifest = '''
+[mod]
+version = "0.1.0"
+
+[[declares.archetype]]
+id = "walker"
+shape = { kind = "capsule", radius = 0.3, height = 1.8 }
+ground.acceleration = 40.0
+ground.turn-speed = 720.0
+ground.jump-height = 1.2
+ground.step-height = 0.3
+ground.slope-limit = 45.0
+'''
+
+[[case]]
+answer = "refused"
+manifest = '''
+[mod]
+version = "0.1.0"
+
+[[declares.archetype]]
+id = "walker"
+shape = { kind = "capsule", radius = 0.3, height = 1.8 }
+ground.speed = -1.0
+ground.acceleration = 40.0
+ground.turn-speed = 720.0
+ground.jump-height = 1.2
+ground.step-height = 0.3
+ground.slope-limit = 45.0
+'''
+
+[[case]]
+answer = "refused"
+manifest = '''
+[mod]
+version = "0.1.0"
+
+[[declares.archetype]]
+id = "walker"
+shape = { kind = "capsule", radius = 0.3, height = 1.8 }
+ground.speed = 4.5
+ground.acceleration = 40.0
+ground.turn-speed = 720.0
+ground.jump-height = 1.2
+ground.step-height = 0.3
+ground.slope-limit = 45.0
+ground.sideways-factor = 1.5
+'''
+
+[[case]]
+answer = "refused"
+manifest = '''
+[mod]
+version = "0.1.0"
+
+[[declares.archetype]]
+id = "walker"
+shape = { kind = "capsule", radius = 0.3, height = 1.8 }
+ground.speed = 4.5
+ground.acceleration = 40.0
+ground.turn-speed = 720.0
+ground.jump-height = 1.2
+ground.step-height = 0.3
+ground.slope-limit = 45.0
+ground.backward-factor = "half"
+'''

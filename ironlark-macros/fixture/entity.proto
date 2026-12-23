@@ -1,0 +1,16 @@
+syntax = "proto3";
+package mods.ironlark_echo;
+import "ironlark/options.proto";
+
+// Every way a schema carries an entity.
+message Carried {
+  ironlark.Entity one = 1;
+  optional ironlark.Entity maybe = 2;
+  repeated ironlark.Entity many = 3;
+  Inner inner = 4;
+  ironlark.SessionId who = 5;
+
+  message Inner {
+    ironlark.Entity nested = 1;
+  }
+}

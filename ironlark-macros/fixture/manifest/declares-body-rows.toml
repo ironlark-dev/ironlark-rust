@@ -1,0 +1,5 @@
+# refused: body-permissions = [...] in [mod]
+[mod]
+version = "0.1.0"
+[declares]
+body-rows = ["label"]

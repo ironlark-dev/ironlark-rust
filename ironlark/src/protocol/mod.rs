@@ -3,7 +3,7 @@
 //! A mod states what it announces and what it answers in one file beside the
 //! manifest, `protocol.proto`. That file is a protobuf schema: it defines the
 //! payload types, and it declares them through options and a `service` block
-//! written on those same types. [`protocol!`](macro@crate::protocol) compiles
+//! written on those same types. [`declares!`](crate::declares) compiles
 //! it while the crate compiles, generates the payload types, and implements one
 //! of the traits here on each declared type. A declaration is never written
 //! twice, and the value at a call site IS the declaration.
@@ -25,16 +25,15 @@
 //! package mods.acme_door;
 //! import "ironlark/options.proto";
 //!
-//! // A signal: one option line says who hears it. CLIENTS crosses the network
-//! // to every client realm; SERVER_MODS is the zero value and stays on the
-//! // server realm's bus.
+//! // A signal. One `option` line tells which mods get it. `CLIENTS` goes from the
+//! // server to all clients. `SERVER_MODS` is the zero value, and it stays on the
+//! // server.
 //! message Latch {
 //!   option (ironlark.signal) = CLIENTS;
 //!   bool open = 1;
 //! }
 //!
-//! // A request is a native service block; the service name says which half
-//! // answers, and protoc checks both referenced types exist.
+//! // A request is a usual `service` block. Its name tells which half replies. `protoc` makes sure that the two types in it are in the schema.
 //! service Server {
 //!   rpc Open(OpenRequest) returns (Latch);
 //! }
@@ -54,29 +53,31 @@
 //!
 //! # What the halves then write
 //!
-//! Nothing names a declaration as a string. The server half raises with
-//! [`server::signal`](crate::server::signal) and answers with
-//! [`RequestSpec::respond`]; the client half hears with
-//! [`SignalSpec::observe`] and asks with
-//! [`client::request`](crate::client::request), whose answer comes back at that
-//! call site. Each verb reads the declaration off the type it was handed, and
-//! the two registrations are methods ON that type.
+//! No code writes the name of a declaration as a text. Each function of a
+//! message is a method or a function of its type:
+//!
+//! - The method `send` sends a signal from the two halves
+//!   ([`server::SendSignal`](crate::server::SendSignal),
+//!   [`client::SendSignal`](crate::client::SendSignal)), and `send_to` sends it
+//!   to one player ([`SendSignalTo`](crate::server::SendSignalTo)).
+//! - [`SignalSpec::observe`] starts a function for each signal that comes.
+//! - The method `send` of a request sends it from the client half, and its
+//!   `.await` gives the reply ([`SendRequest`](crate::client::SendRequest)).
+//! - [`RequestSpec::respond`] gives the reply in the server half.
 //!
 //! ```
 //! use ironlark::server::prelude::*;
-//! # mod protocol { ironlark::protocol!("doctest/protocol.proto"); }
-//! // A real crate writes one line, `ironlark::protocol!("../protocol.proto")`,
-//! // in a file both halves include. `signal`, `Context`, `Player` and
-//! // `ServerMod` are all the prelude's.
-//! struct Door;
+//! # mod protocol { ironlark::declares!("doctest/mod.toml"); }
+//! // In your mod, write `mod protocol { ironlark::declares!(); }` in each half.
+//! // `SendSignal`, `Context` and `Player` come from the `prelude`.
 //!
-//! impl ServerMod for Door {
-//!     async fn on_join(_ctx: Context, _player: Player) {
-//!         // The payload is what the verb takes; the declaration is read off
-//!         // it, so no name is spelled here.
-//!         if let Err(e) = signal(&protocol::Latch { open: false }) {
-//!             log::warn!("the joiner was not told the door is shut: {e}");
-//!         }
+//! ironlark::server::hooks!(on_join);
+//!
+//! async fn on_join(_ctx: Context, _player: Player) {
+//!     // `send` reads the declaration from the type of the message. Thus you do
+//!     // not write a name here.
+//!     if let Err(e) = (protocol::Latch { open: false }).send() {
+//!         log::warn!("the joiner was not told the door is shut: {e}");
 //!     }
 //! }
 //! ```
@@ -84,12 +85,12 @@
 //! # What the session checks
 //!
 //! The compiler checks this crate against its own schema; the session checks
-//! the schema that shipped. The host reads every enabled mod's compiled
-//! descriptor before any of them loads, numbers the names it finds, and
-//! [`resolved`](SignalSpec::resolved) hands back that number. A bare name is
+//! the schema that shipped. The host reads the schema of each enabled mod before a
+//! mod starts, and gives a number to each name. The SDK gets that number at the first
+//! use of a type. A bare name is
 //! the caller's own declaration, a name carrying `:` is another mod's, reached
 //! by importing that mod's schema. Anything the session does not carry refuses
-//! with [`UnresolvedName`](crate::ErrorKind::UnresolvedName), naming which
+//! with [`NotDeclared`](crate::ErrorKind::NotDeclared), naming which
 //! schema to check, at the first use rather than going quiet. Names are owned
 //! per mod, so two authors may both declare a `latch`.
 //!
@@ -99,18 +100,35 @@
 //! pages happens at the verb that read the declaration, and each verb's page
 //! says which.
 
+mod animation;
+mod archetype;
 mod audience;
+mod entity;
+mod model;
 mod payload;
 pub(crate) mod request;
-mod resolved;
+pub(crate) mod resolved;
+mod session_id;
 pub(crate) mod signal;
 mod sound;
+mod state_machine;
 mod transit;
 
-pub use audience::{Audience, ClientMods, Clients, ServerMods};
+pub use crate::declared_component::{field_ids_once, resolve_component_once, resolve_field_once};
+pub use crate::server::entity::WriteInput;
+pub use animation::{Animation, resolve_animation_once};
+pub use archetype::{ArchetypeSource, SpawnableArchetype, resolve_archetype_once};
+pub use audience::{
+    Audience, ClientMods, Clients, SentByClient, SentByServer, SentToOnePlayer, ServerMods,
+};
+pub use model::{ModelSource, ShowableModel, is_model, resolve_model_once};
 pub use request::RequestSpec;
 pub use signal::SignalSpec;
 pub use sound::{PlayableSound, SoundSource, SoundSpec, resolve_sound_once, unrouted_hook};
+pub use state_machine::{
+    MachineState, ResolvedStates, StateMachine, StateSource, resolve_states_once, state_at,
+    variant_of,
+};
 pub use transit::{Keep, Order, Transit};
 
-pub(crate) use payload::{decode, decode_refusing, encode};
+pub(crate) use payload::{decode, decode_refusing, encode, send_encoded};

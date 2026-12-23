@@ -2,7 +2,7 @@
 
 use crate::math::Vec3;
 
-/// The probe an intersection query is asked with.
+/// The shape that [`intersections`](crate::server::spatial::intersections) uses.
 ///
 /// The same four kinds an archetype declares under `shape` in its `mod.toml`,
 /// so one vocabulary covers what a mod places in the world and what it asks the
@@ -13,10 +13,10 @@ use crate::math::Vec3;
 /// it exists for the length of the call.
 ///
 /// ```
-/// // The prelude mints Shape, Vec3, Quat and the spatial module.
+/// // This line imports `Shape`, `Vec3`, `Quat` and `spatial`.
 /// use ironlark::server::prelude::*;
 ///
-/// // A five-metre blast, and a doorway-sized box standing on the world's axes.
+/// // A `Sphere` of 5 m, and a `Box` of 1.2 m by 2.1 m by 0.3 m. The `Box` is parallel to the X, Y and Z directions of the world.
 /// let blast = Shape::Sphere(5.0);
 /// let doorway = Shape::Box(Vec3::new(1.2, 2.1, 0.3));
 /// assert!(matches!(blast, Shape::Sphere(_)));
