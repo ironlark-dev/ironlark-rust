@@ -12,7 +12,7 @@
 use crate::context::Context;
 use crate::error::{Refusal, Result};
 use crate::ids::{RequestId, SignalId, SourceId};
-use crate::protocol::{self, RequestSpec, SignalSpec, signal};
+use crate::protocol::{self, RequestSpec, SignalSpec, resolved};
 use crate::server::player::Player;
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
@@ -43,7 +43,9 @@ where
     let name = P::NAME;
     // Resolved and subscribed before anything is built, so a name this session
     // does not carry costs no allocation and reports at the registration.
-    let id = match P::resolved().and_then(|id| signal::subscribe(id, name).map(|()| id)) {
+    let id = match resolved::signal(name)
+        .and_then(|id| super::signal::subscribe(id, name).map(|()| id))
+    {
         Ok(id) => id,
         Err(e) => {
             log::error!("signal '{name}' is not observed: {}", e.message());
@@ -51,11 +53,11 @@ where
         }
     };
     let handler = Rc::new(handler);
-    let dispatch: SignalHandler = Rc::new(move |ctx, source, bytes| {
+    let dispatch: SignalHandler = Rc::new(move |context, source, bytes| {
         let handler = Rc::clone(&handler);
         Box::pin(async move {
             match protocol::decode::<P>(&bytes) {
-                Ok(payload) => handler(ctx, source, payload).await,
+                Ok(payload) => handler(context, source, payload).await,
                 Err(e) => log::warn!("signal {name} dropped: {}", e.message()),
             }
         })
@@ -73,7 +75,7 @@ where
     Fut: Future<Output = Result<R::Response, Refusal>> + 'static,
 {
     let name = R::NAME;
-    let id = match R::resolved() {
+    let id = match resolved::request(name) {
         Ok(id) => id,
         Err(e) => {
             log::error!("request '{name}' is not answered: {}", e.message());
@@ -81,11 +83,11 @@ where
         }
     };
     let handler = Rc::new(handler);
-    let dispatch: RequestHandler = Rc::new(move |ctx, caller, bytes| {
+    let dispatch: RequestHandler = Rc::new(move |context, caller, bytes| {
         let handler = Rc::clone(&handler);
         Box::pin(async move {
             let request = protocol::decode_refusing::<R>(&bytes)?;
-            let answer = handler(ctx, caller, request).await?;
+            let answer = handler(context, caller, request).await?;
             Ok(protocol::encode(&answer))
         })
     });
@@ -96,14 +98,14 @@ where
 }
 
 pub(crate) async fn dispatch_signal(
-    ctx: Context,
+    context: Context,
     id: SignalId,
     source: SourceId,
     payload: Vec<u8>,
 ) {
     let handler = TABLES.with_borrow_mut(|t| t.signals.get(&id).map(Rc::clone));
     match handler {
-        Some(h) => h(ctx, source, payload).await,
+        Some(h) => h(context, source, payload).await,
         None => {
             // Deduped per (signal, source): a hostile raiser repeating an
             // unobserved signal cannot flood the log.
@@ -116,14 +118,14 @@ pub(crate) async fn dispatch_signal(
 }
 
 pub(crate) async fn dispatch_request(
-    ctx: Context,
+    context: Context,
     caller: Player,
     id: RequestId,
     payload: Vec<u8>,
 ) -> Result<Vec<u8>, Refusal> {
     let handler = TABLES.with_borrow_mut(|t| t.requests.get(&id).map(Rc::clone));
     match handler {
-        Some(h) => h(ctx, caller, payload).await,
+        Some(h) => h(context, caller, payload).await,
         None => Err(Refusal::Unknown {
             message: format!("no handler answers request {id}"),
         }),
@@ -135,9 +137,10 @@ mod tests {
     use super::*;
     use crate::ids::{EventId, SessionId, Tick};
     use crate::testing::{FakePlayer, block_on};
+    use std::cell::RefCell;
 
     mod protocol {
-        ironlark_macros::protocol!("doctest/protocol.proto");
+        ironlark_macros::declares!("doctest/mod.toml");
     }
 
     fn protocol_bytes<T: prost::Message>(value: &T) -> Vec<u8> {
@@ -145,10 +148,10 @@ mod tests {
     }
 
     fn caller() -> Player {
-        FakePlayer::new(SessionId::new(7)).into_player()
+        FakePlayer::new(SessionId::new(7), "Ada").into_player()
     }
 
-    fn ctx() -> Context {
+    fn context() -> Context {
         Context {
             id: EventId::new(11),
             raised_at: Tick::new(4),
@@ -157,11 +160,11 @@ mod tests {
     }
 
     fn answer_open(force: u32) -> Result<Vec<u8>, Refusal> {
-        let Ok(id) = <protocol::OpenRequest as RequestSpec>::resolved() else {
+        let Ok(id) = resolved::request(<protocol::OpenRequest as RequestSpec>::NAME) else {
             panic!("the native resolve cannot fail");
         };
         block_on(dispatch_request(
-            ctx(),
+            context(),
             caller(),
             id,
             protocol_bytes(&protocol::OpenRequest { force }),
@@ -169,9 +172,21 @@ mod tests {
     }
 
     #[test]
-    fn a_registered_request_answers_typed() {
-        // The closure names no type: `respond` is reached through the request
-        // type, so its argument is settled before the body is read.
+    fn an_unknown_request_is_a_refusal_not_a_panic() {
+        let out = block_on(dispatch_request(
+            context(),
+            caller(),
+            RequestId::new(9999),
+            Vec::new(),
+        ));
+        assert!(matches!(out, Err(Refusal::Unknown { .. })));
+    }
+
+    #[test]
+    fn a_second_registration_replaces_the_handler_and_reads_the_request() {
+        protocol::OpenRequest::respond(
+            |_, _, _ask| async move { Ok(protocol::Latch { open: false }) },
+        );
         protocol::OpenRequest::respond(|_, _, ask| async move {
             Ok(protocol::Latch {
                 open: ask.force > 0,
@@ -183,58 +198,40 @@ mod tests {
         let Ok(latch) = crate::protocol::decode::<protocol::Latch>(&answer) else {
             panic!("the answer decodes");
         };
-        assert!(latch.open);
-    }
-
-    #[test]
-    fn an_unknown_request_is_a_refusal_not_a_panic() {
-        let out = block_on(dispatch_request(
-            ctx(),
-            caller(),
-            RequestId::new(9999),
-            Vec::new(),
-        ));
-        assert!(matches!(out, Err(Refusal::Unknown { .. })));
-    }
-
-    #[test]
-    fn a_second_registration_replaces_the_handler() {
-        protocol::OpenRequest::respond(
-            |_, _, _ask| async move { Ok(protocol::Latch { open: true }) },
-        );
-        protocol::OpenRequest::respond(
-            |_, _, _ask| async move { Ok(protocol::Latch { open: false }) },
-        );
-        let Ok(answer) = answer_open(1) else {
-            panic!("the handler answers");
-        };
-        let Ok(latch) = crate::protocol::decode::<protocol::Latch>(&answer) else {
-            panic!("the answer decodes");
-        };
-        assert!(!latch.open, "the handler registered last is the live one");
+        assert!(latch.open, "the handler registered last is the live one");
     }
 
     #[test]
     fn signals_dispatch_and_unobserved_ones_warn_once_per_source() {
         crate::testing::install_logger();
-        protocol::Latch::observe(|_ctx, _source, latch| async move {
-            assert!(latch.open);
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let record = Rc::clone(&seen);
+        protocol::Latch::observe(move |_context, _source, latch| {
+            let record = Rc::clone(&record);
+            async move {
+                record.borrow_mut().push(latch.open);
+            }
         });
-        let Ok(id) = <protocol::Latch as SignalSpec>::resolved() else {
+        let Ok(id) = resolved::signal(<protocol::Latch as SignalSpec>::NAME) else {
             panic!("the native resolve cannot fail");
         };
         let source = SourceId::new(3);
         block_on(dispatch_signal(
-            ctx(),
+            context(),
             id,
             source,
             protocol_bytes(&protocol::Latch { open: true }),
         ));
+        assert_eq!(
+            *seen.borrow(),
+            vec![true],
+            "the observer ran once and got an open latch"
+        );
 
         crate::testing::take_logs();
         let stranger = SignalId::new(9999);
-        block_on(dispatch_signal(ctx(), stranger, source, Vec::new()));
-        block_on(dispatch_signal(ctx(), stranger, source, Vec::new()));
+        block_on(dispatch_signal(context(), stranger, source, Vec::new()));
+        block_on(dispatch_signal(context(), stranger, source, Vec::new()));
         let warns = crate::testing::take_logs();
         assert_eq!(warns.len(), 1, "the second identical warn is deduped");
     }

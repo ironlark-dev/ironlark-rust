@@ -173,6 +173,7 @@ dependencies = [
  "quote",
  "syn 2.0.119",
  "toml",
+ "unicode-width",
 ]
 
 [[package]]

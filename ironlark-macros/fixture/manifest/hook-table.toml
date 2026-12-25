@@ -1,0 +1,5 @@
+# refused: a hook of the mod's own is a record in input-hooks
+[mod]
+version = "0.1.0"
+[declares.client]
+hook.slide.default-bindings = ["key:c"]

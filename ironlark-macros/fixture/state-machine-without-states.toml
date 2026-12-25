@@ -1,0 +1,7 @@
+[mod]
+version = "0.1.0"
+
+[[declares.state-machine]]
+id = "lid"
+starts-in = "closed"
+transitions = []

@@ -1,0 +1,14 @@
+syntax = "proto3";
+package mods.ironlark_echo;
+import "ironlark/options.proto";
+
+message Ping {
+  option (ironlark.signal) = CLIENT_MODS;
+  uint32 count = 1;
+}
+
+message Pong { uint32 count = 1; }
+
+service Server {
+  rpc Poke(Ping) returns (Pong);
+}

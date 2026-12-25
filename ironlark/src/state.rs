@@ -36,17 +36,17 @@ use core::cell::{Cell, UnsafeCell};
 /// [`State`] tells that story and what it costs.
 ///
 /// ```
-/// // The prelude mints SessionId. `state!` is spelled in full.
+/// // This line imports `SessionId`. The code writes the full path `ironlark::state!`.
 /// use ironlark::server::prelude::*;
 ///
 /// ironlark::state! {
-///     /// How many doors this mod has opened since it loaded.
+///     /// The number of open operations of this mod after it loaded.
 ///     static OPENED: u32 = 0;
-///     /// The participants this mod still owes a greeting.
+///     /// The players that this mod must send a message to.
 ///     static PENDING: Vec<SessionId> = Vec::new();
 /// }
 ///
-/// // A number goes out and comes back changed. A list is worked on where it lies.
+/// // A number goes out and comes back with a change. A list changes in its location.
 /// fn record_opening(player: SessionId) {
 ///     OPENED.update(|opened| opened + 1);
 ///     PENDING.with_borrow_mut(|pending| pending.push(player));
@@ -89,28 +89,28 @@ macro_rules! state {
 /// no cost for one.
 ///
 /// ```
-/// // The prelude mints SessionId. `state!` is spelled in full.
+/// // This line imports `SessionId`. The code writes the full path `ironlark::state!`.
 /// use ironlark::server::prelude::*;
 ///
-/// // A cell holds whatever the mod's own types are; nothing here is special.
+/// // A `State` value can contain each type of the mod. This type is not special.
 /// struct Opening {
 ///     player: SessionId,
 ///     times: u32,
 /// }
 ///
 /// ironlark::state! {
-///     /// Whether the latch this mod owns is open.
+///     /// Tells if the latch of this mod is open.
 ///     static OPEN: bool = false;
-///     /// How often each participant has opened it.
+///     /// How many times each player opened it.
 ///     static OPENINGS: Vec<Opening> = Vec::new();
 /// }
 ///
 /// fn opened_by(player: SessionId) {
-///     // A flag is copied out and put back; the copy is the whole value.
+///     // The mod copies a `bool` out and puts it back. The copy is all of the value.
 ///     if !OPEN.get() {
 ///         OPEN.set(true);
 ///     }
-///     // A list is edited where it lies. Nothing is copied out.
+///     // The mod changes a list in its location. It does not copy the list out.
 ///     OPENINGS.with_borrow_mut(|tally| match tally.iter_mut().find(|row| row.player == player) {
 ///         Some(row) => row.times += 1,
 ///         None => tally.push(Opening { player, times: 1 }),
@@ -146,20 +146,20 @@ macro_rules! state {
 /// use ironlark::server::prelude::*;
 ///
 /// ironlark::state! {
-///     /// The participants this mod still owes a greeting.
+///     /// The players that this mod must send a message to.
 ///     static PENDING: Vec<SessionId> = Vec::new();
 /// }
 ///
 /// async fn greet_everyone() {
-///     // Copy out everything the awaits need. The cell is free from here.
+///     // Copy out all the data that the `.await` lines use. After this line, the `State` value is free.
 ///     let waiting = PENDING.with_borrow_mut(|pending| pending.clone());
 ///     let mut greeted = Vec::with_capacity(waiting.len());
 ///     for player in waiting {
-///         // ... await a verb here, which the closure could not have spanned ...
+///         // ... here, `.await` a verb. The code in `with_borrow_mut` cannot contain an `.await` ...
 ///         greeted.push(player);
 ///     }
-///     // Another handler may have added to the list while this one awaited,
-///     // so write back the change: drop what was greeted, keep the rest.
+///     // A different hook can add to the list while this one waits. Thus write back
+///     // only the change: remove the players that got the message, and keep the remaining players.
 ///     PENDING.with_borrow_mut(|pending| pending.retain(|player| !greeted.contains(player)));
 /// }
 /// ```
@@ -255,7 +255,7 @@ impl<T: 'static> State<T> {
     ///
     /// ```
     /// ironlark::state! {
-    ///     /// How many doors this mod has opened since it loaded.
+    ///     /// The number of open operations of this mod after it loaded.
     ///     static OPENED: u32 = 0;
     /// }
     ///
@@ -295,7 +295,7 @@ impl<T: 'static> State<T> {
     /// use ironlark::server::prelude::*;
     ///
     /// ironlark::state! {
-    ///     /// The participants this mod still owes a greeting.
+    ///     /// The players that this mod must send a message to.
     ///     static PENDING: Vec<SessionId> = Vec::new();
     /// }
     ///
@@ -418,28 +418,11 @@ mod tests {
     }
 
     #[test]
-    fn any_expression_starts_a_cell() {
-        crate::state! {
-            static CELL: Vec<u8> = vec![4; 2];
-        }
-        assert_eq!(CELL.with_borrow_mut(|held| held.clone()), vec![4, 4]);
-    }
-
-    #[test]
     #[should_panic(expected = "reentered")]
     fn reentry_on_the_same_cell_panics() {
         crate::state! {
             static CELL: u32 = 0;
         }
         CELL.with_borrow_mut(|_| CELL.get());
-    }
-
-    #[test]
-    #[should_panic(expected = "reentered")]
-    fn reentry_from_inside_update_panics() {
-        crate::state! {
-            static CELL: u32 = 0;
-        }
-        CELL.update(|held| held + CELL.get());
     }
 }

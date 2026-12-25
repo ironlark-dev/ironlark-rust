@@ -1,74 +1,69 @@
-//! The announcement's declaration, and the two raises that read it.
+//! The declaration of a signal, and the two sends that read it.
 
 use crate::context::Context;
-#[cfg(target_arch = "wasm32")]
-use crate::error::Error;
 use crate::error::Result;
-use crate::ids::{SessionId, SignalId, SourceId};
-use crate::protocol::{Audience, Transit, encode, resolved};
+use crate::ids::{SessionId, SourceId};
+use crate::protocol::{Audience, Transit, resolved, send_encoded};
 use core::future::Future;
 use prost::Message;
 
 /// A declared signal: one name, one payload type, who hears it and how the
 /// host is to carry it.
 ///
-/// [`protocol!`](macro@crate::protocol) writes this impl on the payload type
+/// [`declares!`](crate::declares) writes this impl on the payload type
 /// itself, from a message carrying `option (ironlark.signal)` in the mod's
 /// `protocol.proto`. The declaration rides on the type that travels, so the
 /// value an author constructs is the whole of what a verb needs.
 ///
-/// A raise announces and stops. Whoever subscribed to the name hears it, the
-/// raiser included when it subscribed; there is no addressee, and no answer
-/// comes back. [`Audience`](Self::Audience) is the whole of where it goes.
+/// A signal has no reply. Each half that started [`observe`](Self::observe)
+/// for the name gets it, also the half that sent it.
+/// [`Audience`](Self::Audience) tells which halves can get it.
 ///
-/// Both realms raise. [`server::signal`](crate::server::signal) puts one on
-/// the server realm's bus or across to the client realms;
-/// [`client::signal`](crate::client::signal) puts one on the client bus of the
-/// machine it runs on. [`server::signal_to`](crate::server::signal_to) is the
-/// same announcement narrowed to one participant's machine, and
-/// [`observe`](Self::observe) — a method on this type, in either realm — is the
-/// receiving end.
+/// The two halves send a signal with the method `send` of the message. The traits
+/// [`server::SendSignal`](crate::server::SendSignal) and
+/// [`client::SendSignal`](crate::client::SendSignal) give that method.
+/// [`SendSignalTo`](crate::server::SendSignalTo) sends a signal to the client
+/// of one player. [`observe`](Self::observe) is the other end, in the two
+/// halves.
 ///
-/// An author writes none of this. What an author writes is the schema, and then
-/// the payload value: every verb takes that value and reads the declaration off
-/// it.
+/// An author does not write this `impl`. An author writes the schema, and then
+/// the message: each method reads the declaration from the type of the message.
 ///
 /// ```
 /// use ironlark::protocol::{Clients, SignalSpec};
-/// use ironlark::server::signal;
-/// # mod protocol { ironlark::protocol!("doctest/protocol.proto"); }
-/// // The hidden line is `ironlark::protocol!("../protocol.proto")` as a mod
-/// // writes it, over the door schema:
+/// use ironlark::server::SendSignal;
+/// # mod protocol { ironlark::declares!("doctest/mod.toml"); }
+/// // The line that the page does not show is
+/// // `mod protocol { ironlark::declares!(); }`, as a mod writes it. The schema of
+/// // this example has:
 /// //
-/// //     message Latch {
-/// //       option (ironlark.signal) = CLIENTS;
-/// //       bool open = 1;
-/// //     }
+/// // `message Latch {`
+/// // `option (ironlark.signal) = CLIENTS;`
+/// // `bool open = 1;`
+/// // `}`
 /// //
-/// // Out comes `protocol::Latch`, carrying the impl below.
+/// // The result is `protocol::Latch`, with the `impl` below.
 /// assert_eq!(<protocol::Latch as SignalSpec>::NAME, "latch");
 ///
-/// // The audience is a type, which is what a bound can read.
+/// // The `Audience` is a type. Thus the compiler can examine it.
 /// fn crossing<S: SignalSpec<Audience = Clients>>() {}
 /// crossing::<protocol::Latch>();
 ///
-/// // The author's own line: the payload alone, and `signal` finds the rest.
+/// // The line of the author: only the message. `send` finds the other data.
 /// fn tell_every_screen(open: bool) {
-///     if let Err(e) = signal(&protocol::Latch { open }) {
+///     if let Err(e) = (protocol::Latch { open }).send() {
 ///         log::warn!("nobody was told the door moved: {e}");
 ///     }
 /// }
 /// ```
 ///
-/// # What refuses
+/// # Errors
 ///
-/// Nothing on this trait but [`resolved`](Self::resolved), which answers
-/// [`UnresolvedName`](crate::ErrorKind::UnresolvedName) when the session's
-/// schemas do not carry [`NAME`](Self::NAME), or carry it in the other realm.
-/// [`observe`](Self::observe) meets that same refusal and has no caller to hand
-/// it to, so it writes it; its own page says what that costs. Every other
-/// refusal belongs to the verb that read the declaration, and
-/// [`server::signal`](crate::server::signal) names them.
+/// The first use of the type gives [`NotDeclared`](crate::ErrorKind::NotDeclared) when the
+/// schemas of the session do not have [`NAME`](Self::NAME), or have it in the other half.
+/// [`observe`](Self::observe) can give that error to no function, thus it writes the error
+/// in the log. The page of [`server::SendSignal`](crate::server::SendSignal) gives each other
+/// error.
 pub trait SignalSpec: Message + Default {
     /// Who hears it, as one of [`ServerMods`](super::ServerMods),
     /// [`ClientMods`](super::ClientMods) or [`Clients`](super::Clients).
@@ -81,16 +76,6 @@ pub trait SignalSpec: Message + Default {
 
     /// How the host is to carry it. See [`Transit`].
     const TRANSIT: Transit;
-
-    /// The session's number for this name, resolved on first use and kept.
-    ///
-    /// Provided, because the number is the session's rather than the
-    /// declaration's: the generated impl states the facts a schema holds and
-    /// this reads the session. Every raise after a name's first pays a table
-    /// lookup instead of a crossing into the host.
-    fn resolved() -> Result<SignalId> {
-        resolved::signal(Self::NAME)
-    }
 
     /// Hears this signal, in either realm: the handler runs whenever the name
     /// this type declares is raised.
@@ -107,33 +92,31 @@ pub trait SignalSpec: Message + Default {
     ///
     /// ```
     /// use ironlark::client::prelude::*;
-    /// # mod protocol { ironlark::protocol!("doctest/protocol.proto"); }
-    /// // A real crate writes `mod protocol;` here. The hidden line is what the
-    /// // generator wrote for
+    /// # mod protocol { ironlark::declares!("doctest/mod.toml"); }
+    /// // In your mod, write `mod protocol { ironlark::declares!(); }` here. The line
+    /// // that the page does not show is the result of this line
     /// //
-    /// //     message Latch { option (ironlark.signal) = CLIENTS; bool open = 1; }
+    /// // `message Latch { option (ironlark.signal) = CLIENTS; bool open = 1; }`
     /// //
-    /// // in the mod's protocol.proto: the payload type, and the `SignalSpec`
-    /// // impl carrying the declared name `latch`. `ClientMod`, `Context`,
-    /// // `SourceId`, `SignalSpec` and `ui` are the prelude's.
+    /// // in the `protocol.proto` file of the mod. It gives the message type, and the
+    /// // `SignalSpec` `impl` with the declared name `latch`. `Context`,
+    /// // `SourceId`, `SignalSpec` and `ui` come from the `prelude`.
     /// use protocol::Latch;
     ///
-    /// struct Door;
+    /// ironlark::client::hooks!(init);
     ///
-    /// impl ClientMod for Door {
-    ///     async fn init() {
-    ///         // A named handler, which is what a half of any size writes.
-    ///         Latch::observe(shown);
-    ///     }
+    /// async fn init() {
+    ///     // A function with a name. All halves, small or large, can use this form.
+    ///     Latch::observe(shown);
     /// }
     ///
     /// async fn shown(_ctx: Context, _from: SourceId, latch: Latch) {
     ///     ui::set_overlay_text(if latch.open { "door: open" } else { "door: shut" });
     /// }
     ///
-    /// // The same registration as a closure: `latch` is a `Latch` because
-    /// // `Latch::observe` says so.
-    /// Latch::observe(|_ctx, _from, latch| async move {
+    /// // The same function, written in the line with `|_context, _from, latch|`. `latch` is a `Latch`, because
+    /// // `Latch::observe` tells the type.
+    /// Latch::observe(|_context, _from, latch| async move {
     ///     ui::set_overlay_text(if latch.open { "open" } else { "shut" });
     /// });
     /// ```
@@ -151,7 +134,7 @@ pub trait SignalSpec: Message + Default {
     ///
     /// # When to register, and what a second one does
     ///
-    /// [`init`](crate::server::ServerMod::init) is the usual place, and it is
+    /// [`init`](crate::server::hooks) is the usual place, and it is
     /// not the only legal one. A subscription is idempotent and a handler may
     /// be registered at any moment a mod is running, so a half that starts
     /// listening once a round begins is a mod written the way it reads.
@@ -184,51 +167,15 @@ pub trait SignalSpec: Message + Default {
     }
 }
 
-/// Resolve first so a name this session does not carry costs no encode, then
-/// encode once into one exactly sized buffer and cross once.
-pub(crate) fn signal<P: SignalSpec>(raised: &P) -> Result<()> {
-    let id = P::resolved()?;
-    let bytes = encode(raised);
-    #[cfg(target_arch = "wasm32")]
-    {
-        crate::bindings::server::ironlark::host::signal::signal(id.to_wire(), &bytes)
-            .map_err(|e| Error::from_wire(e.code, e.message, e.data))
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        let _ = id;
-        crate::testing::signal::<P>(None, &bytes)
-    }
+/// Resolve first so a name this session does not carry costs no encode.
+pub(crate) fn signal<P: SignalSpec>(signal: &P) -> Result<()> {
+    let id = resolved::signal(P::NAME)?;
+    send_encoded(signal, |bytes| crate::host::signal::signal::<P>(id, bytes))
 }
 
-pub(crate) fn signal_to<P: SignalSpec>(to: SessionId, raised: &P) -> Result<()> {
-    let id = P::resolved()?;
-    let bytes = encode(raised);
-    #[cfg(target_arch = "wasm32")]
-    {
-        crate::bindings::server::ironlark::host::signal_to::signal_to(
-            to.to_wire(),
-            id.to_wire(),
-            &bytes,
-        )
-        .map_err(|e| Error::from_wire(e.code, e.message, e.data))
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        let _ = id;
-        crate::testing::signal::<P>(Some(to), &bytes)
-    }
-}
-
-/// Told to the host as a handler registers; subscriptions die with the mod and
-/// a repeat is idempotent.
-#[cfg(target_arch = "wasm32")]
-pub(crate) fn subscribe(id: SignalId, name: &str) -> Result<()> {
-    crate::bindings::server::ironlark::host::signal::subscribe(id.to_wire())
-        .map_err(|e| Error::from_wire(e.code, format!("subscribing {name}: {}", e.message), e.data))
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn subscribe(_id: SignalId, _name: &str) -> Result<()> {
-    Ok(())
+pub(crate) fn signal_to<P: SignalSpec>(to: SessionId, signal: &P) -> Result<()> {
+    let id = resolved::signal(P::NAME)?;
+    send_encoded(signal, |bytes| {
+        crate::host::signal::signal_to::<P>(to, id, bytes)
+    })
 }

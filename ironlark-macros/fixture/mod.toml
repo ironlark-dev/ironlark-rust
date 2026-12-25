@@ -1,16 +1,13 @@
-# The manifest the macro's own tests read: one engine hook on the server half,
-# two of the mod's own on the client half.
+# The manifest that the tests of the macros read: two input hooks on the client half.
 [mod]
 version = "0.1.0"
 
-[declares]
-sounds = ["slam"]
-
-[declares.server]
-hooks = ["on_tick"]
+[[declares.sound]]
+id = "slam"
+file.path = "slam.wav"
 
 [declares.client]
-hooks = [
-    { name = "use_door", default-bindings = ["key:f5", "pad:north"] },
-    { name = "latch", default-bindings = ["key:g"] },
+input-hooks = [
+  { id = "use-door", default-bindings = ["key:f5", "pad:north"] },
+  { id = "latch", default-bindings = ["key:g"] },
 ]

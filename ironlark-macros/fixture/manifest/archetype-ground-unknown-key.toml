@@ -1,0 +1,14 @@
+# refused: `gravity`
+[mod]
+version = "0.1.0"
+[[declares.archetype]]
+id = "rover"
+shape.kind = "box"
+shape.size = [1.0, 0.5, 2.0]
+ground.speed = 3.0
+ground.acceleration = 6.0
+ground.turn-speed = 90.0
+ground.jump-height = 0.0
+ground.step-height = 0.2
+ground.slope-limit = 30.0
+ground.gravity = 9.8

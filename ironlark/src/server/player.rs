@@ -1,307 +1,313 @@
-//! The participant a hook is handed, and the ids it exposes.
+//! A player in the session, as the server half sees it.
 
-use crate::ids::{SessionId, UserId};
+use crate::Entity;
+use crate::error::Result;
+use crate::host::session;
+use crate::ids::{ProfileId, SessionId, UserId};
+use crate::shared::user::User;
 use core::fmt;
 
-/// The participant an event is about, lent to the handler for that event.
+/// A player in the session: a person with an account, or a player with no
+/// account.
 ///
-/// A hook on [`ServerMod`](crate::server::ServerMod) that concerns somebody
-/// receives one: an arrival, a departure, a press on this mod's entity, a touch
-/// by somebody's body. So does a request handler registered with
-/// [`respond`](crate::protocol::RequestSpec::respond), because a request from a
-/// client half arrives bound to whoever sent it. It is a lease rather than a
-/// value. The host mints it on the way into the handler and reclaims it on the
-/// way out. A mod cannot fabricate one.
+/// A hook of the server half ([`hooks!`](crate::server::hooks)) gets the
+/// `Player` of its `event`. [`session::players`](crate::server::session::players) gives each
+/// player in the session.
+/// [`session::player_by_session_id`](crate::server::session::player_by_session_id)
+/// gives the player of a [`SessionId`] that a message or a
+/// [`State`](crate::State) value keeps. The server
+/// [`prelude`](crate::server::prelude) has [`session`](crate::server::session),
+/// and it is the start of each read of the players.
 ///
-/// A participant is not an entity and carries no id of its own. What it carries
-/// is the ids that address them and the questions the host answers about them,
-/// all named below. It belongs to the server realm, so its door is
-/// [`server`](crate::server), and every example here opens with that realm's
-/// prelude.
+/// # Keep the player
 ///
-/// # Keep the ids, not the handle
+/// A `Player` stays correct while the player is in the session, the same as an
+/// [`Entity`]. A mod can keep it in a `State` value and use it from a
+/// different hook. After the player goes out of the session, each read gives
+/// [`Gone`](crate::ErrorKind::Gone).
 ///
-/// Everything the handle exposes is yours to keep for as long as you like. The
-/// handle itself is not. The host reclaims the lent number when the handler
-/// returns, so a stored copy asked afterwards refuses as
-/// [`StaleId`](crate::ErrorKind::StaleId) instead of addressing whoever came
-/// next.
+/// The host examines the permission of each write against the `event` in
+/// progress, not against the `Player`. Thus a kept `Player` does not give a
+/// write more permission than the hook has.
 ///
 /// ```
 /// use ironlark::server::prelude::*;
 ///
-/// // `SessionId`, `Context`, `Player` and `ServerMod` all arrive with the
-/// // prelude imported above. `ironlark::state!` declares what this mod
-/// // remembers between events, spelled in full so its origin stays visible.
+/// // `Player`, `Context` and `Entity` come from the `prelude` import above.
+/// // `ironlark::state!` declares the values that the mod keeps from one hook to the
+/// // next. The code writes its full path, thus you can see where it comes from.
 /// ironlark::state! {
-///     static ROSTER: Vec<SessionId> = Vec::new();
+///     static WAITING: Vec<Player> = Vec::new();
 /// }
 ///
-/// struct Doorman;
+/// ironlark::server::hooks!(on_join, on_leave);
 ///
-/// // `ServerMod` is the server half's trait. Every hook has a default, so a
-/// // mod writes only the ones it wants.
-/// impl ServerMod for Doorman {
-///     async fn on_join(_ctx: Context, player: Player) {
-///         // The id outlives the handle. A `Player` in that cell would not.
-///         ROSTER.with_borrow_mut(|seen| seen.push(player.session()));
+/// async fn on_join(_ctx: Context, player: Player) {
+///     // The lobby keeps the `Player` until the next round starts.
+///     WAITING.with_borrow_mut(|waiting| waiting.push(player));
+/// }
+///
+/// async fn on_leave(_ctx: Context, player: Player, _reason: LeaveReason) {
+///     WAITING.with_borrow_mut(|waiting| waiting.retain(|kept| kept.session_id != player.session_id));
+/// }
+///
+/// // The lobby starts the round from a different hook, with the kept `Player` values.
+/// async fn start_round(cars: Vec<Entity>) {
+///     let waiting = WAITING.with_borrow_mut(std::mem::take);
+///     for (player, car) in waiting.iter().zip(cars) {
+///         if let Err(e) = player.control(car).await {
+///             log::warn!("{} did not get a car: {e}", player.name);
+///         }
 ///     }
 /// }
 /// ```
 ///
-/// # A build machine does not enforce the event rule
+/// # The fields and the reads
 ///
-/// The event stamp exists only in the component this crate compiles to for the
-/// game. Built for the machine you develop on, a handle carries no stamp and
-/// answers whenever it is asked, and
-/// [`FakePlayer`](crate::testing::FakePlayer) is what stands in for the host's
-/// own. So a mod that hoards a handle and reads it three events later passes
-/// `cargo test` and refuses in a session. Reading catches this. No test on
-/// this side of the boundary does.
+/// The `Player` keeps its three fields, thus a read of a field is not an
+/// operation in the host and gives no error. [`profile`](Player::profile),
+/// [`body`](Player::body) and [`control`](Player::control) are each one
+/// operation in the host.
 ///
-/// # Which id to save under
-///
-/// [`user`](Player::user) is the platform account, absent where no account
-/// stands behind the participant. [`profile`](Player::profile) is the persona,
-/// and it is what durable state is keyed on. The host mints no persona, so that
-/// call answers `None` and its own page says what a handler does about it.
-/// [`session`](Player::session) is this participation, never reused inside the
-/// session and never a save key.
-///
-/// The account and the participation are stamped into the handle, so both cost
-/// nothing and cannot fail. The persona is not promised to hold still for the
-/// session, so reading it is a call that awaits and must not be held across
-/// another await.
-#[derive(Clone, Copy)]
+/// [`profile`](Player::profile) is the `profile` that the player uses. Keep
+/// data that must stay after the session with this number.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Player {
-    #[cfg(target_arch = "wasm32")]
-    raw: u32,
-    #[cfg(target_arch = "wasm32")]
-    epoch: u32,
-    /// Stamped rather than asked for, both of them: the contract calls the
-    /// session id and the account session-immutable, so neither can go stale
-    /// while the handle is valid. `profile` is a live read and stays a call.
-    #[cfg(target_arch = "wasm32")]
-    session: SessionId,
-    #[cfg(target_arch = "wasm32")]
-    user: Option<UserId>,
-    #[cfg(not(target_arch = "wasm32"))]
-    fake: crate::testing::FakePlayer,
+    /// The number of this player in the session.
+    ///
+    /// Each player gets a new number when it comes into the session, and the
+    /// session does not give the number to a different player. A message and a
+    /// `State` map keep this number, and
+    /// [`session::player_by_session_id`](crate::server::session::player_by_session_id)
+    /// gives the `Player` again. The number is not a key to keep data after
+    /// the session. Use [`profile`](Player::profile) for that data.
+    pub session_id: SessionId,
+    /// The name that other players see. The host gives each player a name.
+    ///
+    /// A name is for a person to read. Two players can have the same name,
+    /// thus do not keep data by name and do not find a player by name.
+    pub name: String,
+    /// The account of this player, or `None` for a player with no account.
+    /// The account does not change while the player is in the session.
+    pub user: Option<User>,
 }
 
-#[cfg(target_arch = "wasm32")]
-mod backend {
-    use super::Player;
-    use crate::bindings::server::ironlark::host::player as host;
-    use crate::error::{Error, Result};
-    use crate::ids::{ProfileId, SessionId, UserId};
-
-    impl Player {
-        /// The handle stays the host's. The wrapper keeps its number and the
-        /// event that delivered it, and re-materializes a non-dropping view
-        /// per call.
-        pub(crate) fn from_borrow(p: &host::Player) -> Self {
-            Self {
-                raw: p.handle(),
-                epoch: crate::host::scope::epoch(),
-                session: SessionId::new(p.session()),
-                user: p.user().map(UserId::from_wire),
-            }
-        }
-
-        /// A view of the host's handle, refused once its event is over: the
-        /// host reclaims the handle and the number addresses whoever comes
-        /// next.
-        fn view(&self) -> Result<core::mem::ManuallyDrop<host::Player>> {
-            if self.epoch != crate::host::scope::epoch() {
-                return Err(Error::from_wire(
-                    crate::error::code::STALE_ID,
-                    "this player belongs to an event that is over; keep the ids, not the handle"
-                        .into(),
-                    Vec::new(),
-                ));
-            }
-            Ok(core::mem::ManuallyDrop::new(unsafe {
-                host::Player::from_handle(self.raw)
-            }))
-        }
-
-        /// Free: taken when the handle was stamped, and the contract calls it
-        /// session-immutable.
-        pub(crate) fn user_at_target(&self) -> Option<UserId> {
-            self.user
-        }
-
-        /// A live read rather than a stamped field, because the persona a
-        /// participant wears is not promised to hold for the session.
-        pub(crate) async fn profile_at_target(&self) -> Result<Option<ProfileId>> {
-            let view = self.view()?;
-            Ok(view.profile().await.map(ProfileId::from_wire))
-        }
-
-        /// Free: no host call and no way to fail, because the id was taken
-        /// when the handle was stamped.
-        pub(crate) fn session_at_target(&self) -> SessionId {
-            self.session
-        }
-
-        /// The controlled body, reachable while handling this participant's
-        /// event.
-        pub(crate) async fn body_at_target(&self) -> Result<crate::server::entity::Entity> {
-            let view = self.view()?;
-            match view.body().await {
-                Ok(handle) => Ok(crate::server::entity::Entity::from_owned(handle)),
-                Err(e) => Err(Error::from_wire(e.code, e.message, e.data)),
-            }
+impl Player {
+    pub(crate) fn new(session_id: SessionId, name: String, user: Option<User>) -> Self {
+        Self {
+            session_id,
+            name,
+            user,
         }
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-mod backend {
-    use super::Player;
-    use crate::error::{Error, Result};
-    use crate::ids::{ProfileId, SessionId, UserId};
-
-    impl Player {
-        pub(crate) fn from_fake(fake: crate::testing::FakePlayer) -> Self {
-            Self { fake }
-        }
-
-        /// The account the double was built with.
-        pub(crate) fn user_at_target(&self) -> Option<UserId> {
-            self.fake.user
-        }
-
-        /// The persona the double was built with.
-        pub(crate) async fn profile_at_target(&self) -> Result<Option<ProfileId>> {
-            Ok(self.fake.profile)
-        }
-
-        /// The connection id the double was built with.
-        pub(crate) fn session_at_target(&self) -> SessionId {
-            self.fake.session
-        }
-
-        /// A body needs a session, so the double refuses.
-        pub(crate) async fn body_at_target(&self) -> Result<crate::server::entity::Entity> {
-            Err(Error::from_wire(
-                0,
-                "the native test double controls no body; a session does".into(),
-                Vec::new(),
-            ))
-        }
-    }
+pub(crate) async fn player_by_user_id(user_id: UserId) -> Result<Option<Player>> {
+    crate::host::player::player_by_user_id(user_id).await
 }
 
 impl fmt::Display for Player {
-    /// Prints the stamped participation number. No host call and no read of the
-    /// session table, so it is free to put in a log line.
+    /// Writes the number of the player in the session. It is not an operation in the host.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "player#{}", self.session())
+        write!(f, "player#{}", self.session_id)
     }
 }
 
-impl fmt::Debug for Player {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        fmt::Display::fmt(self, f)
+/// The [`SessionId`] of the player, with no host operation. Thus a function that
+/// gets `impl Into<SessionId>` accepts a `Player` or a `SessionId`.
+///
+/// ```
+/// use ironlark::server::prelude::*;
+///
+/// // `Player` and `SessionId` come from the `prelude`. A score table keeps the
+/// // number of each player.
+/// fn key_of_the_score(player: Player) -> SessionId {
+///     SessionId::from(player)
+/// }
+/// ```
+impl From<Player> for SessionId {
+    fn from(player: Player) -> Self {
+        player.session_id
     }
 }
 
-use crate::error::Result;
-use crate::ids::ProfileId;
+/// The [`SessionId`] of `&Player`, with no host operation. Thus
+/// `send_to(&player)` sends to the player and keeps the `Player`.
+///
+/// ```
+/// use ironlark::server::prelude::*;
+///
+/// // `Player` and `SessionId` come from the `prelude`.
+/// fn key_of_the_score(player: &Player) -> SessionId {
+///     SessionId::from(player)
+/// }
+/// ```
+impl From<&Player> for SessionId {
+    fn from(player: &Player) -> Self {
+        player.session_id
+    }
+}
 
-/// What a handler may ask about the participant it was handed.
+/// The reads and the writes of one player.
 impl Player {
-    /// The platform account behind this participant, or `None` where none
-    /// stands behind them.
+    /// The `profile` that this player uses at this time, or `None`.
     ///
-    /// Free. It was taken when the handle was stamped, and the contract calls
-    /// an account immutable for the session, so this is a field read that
-    /// cannot fail and cannot go stale while the handle is valid.
+    /// Keep data that must stay after the session with this number. One
+    /// account can have many `profile` values, and it can change the `profile`
+    /// during the session. Thus read it again for each decision, and do not
+    /// keep it across an `.await`. It is one operation in the host.
     ///
-    /// `None` is not an error. Occupying the player role does not require an
-    /// account, and a mod that assumes one breaks on the first participant
-    /// admitted without it. Key on
-    /// [`profile`](Player::profile) for what must survive the session and on
-    /// [`session`](Player::session) for what must not.
-    pub fn user(&self) -> Option<UserId> {
-        self.user_at_target()
-    }
-
-    /// The persona this participant is wearing.
+    /// The host gives `None` for each player. Write the `Some` branch too.
+    /// [`Refusal::no_profile`](crate::Refusal::no_profile)
+    /// tells a request that the player has no `profile`.
     ///
-    /// This is the id to key a save on. It belongs to the server rather than to
-    /// the platform, and it is the only id here that means the same thing next
-    /// session.
+    /// ```
+    /// use ironlark::server::prelude::*;
     ///
-    /// A call rather than a stamped field, and that is the contract's choice
-    /// rather than a detail of this crate. One account holds several personas
-    /// and wears one at a time, and the worn one may change while the session
-    /// runs. Take a fresh answer per decision. Do not hold one across another
-    /// await.
+    /// // A race keeps the best time of each `profile`. `Player` and `ProfileId`
+    /// // come from the `prelude` import above.
+    /// async fn save_key(player: &Player) -> Result<Option<ProfileId>> {
+    ///     player.profile().await
+    /// }
+    /// ```
     ///
-    /// Refuses only on a handle whose event is over. The host itself never
-    /// declines the question.
+    /// # Errors
     ///
-    /// # What is not built
-    ///
-    /// Personas are not built and the host mints none, so the answer is `None`.
-    /// A handler that needs one refuses its caller, and
-    /// [`Refusal::no_profile`](crate::Refusal::no_profile) is the way to say
-    /// so. The option is the contract's, so write the `Some` branch now and a
-    /// mod keys correctly the day the host starts answering.
+    /// [`Gone`](crate::ErrorKind::Gone) when the player went out of the session.
     pub async fn profile(&self) -> Result<Option<ProfileId>> {
-        self.profile_at_target().await
+        crate::host::player::profile(self.session_id).await
     }
 
-    /// This participation, as the number that addresses it.
+    /// The body that this player controls at this time, or `None` when it
+    /// controls no body.
     ///
-    /// Free, like [`user`](Player::user), and present for every participant
-    /// including one with no account. Every arrival mints a fresh number and
-    /// the session never reuses one, so it addresses exactly one participant
-    /// for as long as the session runs. It is what
-    /// [`signal_to`](crate::server::signal_to) narrows an announcement to, and
-    /// what a mod holds while a departed participant is being forgotten.
+    /// A player with no body is a usual condition. The player gets a body a
+    /// short time after it comes into the session. A gamemode can release a
+    /// body and give the player a different body. The read is one
+    /// operation in the host. A mod that keeps the body gets each change of
+    /// body from [`on_control_changed`](crate::server::hooks), and does not
+    /// read it again at each tick.
     ///
-    /// It is not a save key. Nothing about it outlives the session, and the
-    /// same person rejoining is a new participation with a new number.
-    pub fn session(&self) -> SessionId {
-        self.session_at_target()
+    /// The body is not a permission. [`Entity::set_component`] examines the
+    /// permission of each write.
+    ///
+    /// ```
+    /// use ironlark::server::prelude::*;
+    ///
+    /// // A race puts each car at the start line. `Player` and `Vec3` come from the
+    /// // `prelude` import above.
+    /// async fn to_the_start_line(player: &Player, start: Vec3) -> Result<()> {
+    ///     match player.body().await? {
+    ///         Some(car) => car.set_translation(start).await,
+    ///         // The player has no car at this time. The next round gives one.
+    ///         None => Ok(()),
+    ///     }
+    /// }
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// [`Gone`](crate::ErrorKind::Gone) when the player went out of the session.
+    pub async fn body(&self) -> Result<Option<Entity>> {
+        session::body(self.session_id).await
     }
 
-    /// The entity this participant is controlling.
+    /// Gives the view and the input of this player to `body`.
     ///
-    /// A live read, because possession moves. What answers is whatever they
-    /// control at the moment of the call, not whatever they controlled when the
-    /// event was raised. This is the handle-shaped way to ask. The same
-    /// question by [`SessionId`](crate::SessionId) is
-    /// [`body_of`](crate::server::body_of), which is what a mod uses on an id
-    /// it kept from an earlier event.
+    /// The keys of the player then move `body`, and the view of the player
+    /// follows it. [`Player::body`] then gives `body`. A player controls one
+    /// body at most, and a body has one player at most. Thus the body that the
+    /// player controlled before is released and stays where it is. A body that
+    /// a different player controlled is released from that player first.
+    /// [`release`](Player::release) is the opposite operation.
     ///
-    /// A body is what carries the host's character marker, and
-    /// [`Entity::control`](crate::server::Entity::control) refuses an entity
-    /// that does not, so this answers a body or refuses.
+    /// Only the gamemode of the session can give a body. A mod that gives a
+    /// body to a player gets the view and the input of that person.
     ///
-    /// The handle that comes back is owned and keeps addressing the body after
-    /// the handler returns. What ends with the handler is the standing to act
-    /// through it. A press or a touch by this participant makes them the
-    /// subject while that handler runs, and being the subject is what admits an
-    /// ordinary component write on their body. An arrival, a departure and a
-    /// step make nobody the subject, and neither does an event the host
-    /// delivered far behind the tick it was raised on. A row this mod declared
-    /// under `body-rows` in its manifest is the exception, written on any
-    /// possessed body whatever the event.
-    /// [`Entity::set_component`](crate::server::Entity::set_component) carries
-    /// the whole reach rule.
+    /// ```
+    /// use ironlark::server::prelude::*;
     ///
-    /// Refuses once the event that handed this handle over is finished, and
-    /// that one is [`StaleId`](crate::ErrorKind::StaleId). It also refuses when
-    /// they control nothing, which a participant who has already left reads as
-    /// too, because leaving takes their body with it. That one arrives as
-    /// [`Other`](crate::ErrorKind::Other) carrying the host's own message, so
-    /// put the message in the log line rather than branching on the kind.
-    pub async fn body(&self) -> Result<crate::server::entity::Entity> {
-        self.body_at_target().await
+    /// // A team gives a new body to a player ten seconds after the old body falls.
+    /// // `Player`, `Entity`, `SpawnPoint` and `Vec3` come from the `prelude` import
+    /// // above. `declares!` makes `archetype::Door` from the manifest of this mod.
+    /// # mod protocol { ironlark::declares!("doctest/mod.toml"); }
+    /// async fn give_a_new_body(player: &Player) -> Result<Entity> {
+    ///     let at = SpawnPoint { position: Vec3::new(0.0, 0.0, 4.0), yaw: 0.0 };
+    ///     let body = Entity::spawn(protocol::archetype::Door, at).await?;
+    ///     player.control(body).await?;
+    ///     Ok(body)
+    /// }
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// - [`Refused`](crate::ErrorKind::Refused) when this mod is not the
+    ///   gamemode of the session.
+    /// - [`Gone`](crate::ErrorKind::Gone) when the player went out of the
+    ///   session, or when `body` is not in the world.
+    /// - [`Other`](crate::ErrorKind::Other) when `body` is an entity of an
+    ///   archetype that declares no shape.
+    pub async fn control(&self, body: Entity) -> Result<()> {
+        crate::host::entity::control(self.session_id, body).await
+    }
+
+    /// Stops the control of the body of this player. The body stays in the world.
+    ///
+    /// [`control`](Player::control) is the opposite operation.
+    /// The view and the input of the player go off the body. The body stays where
+    /// it is, and no player controls it. A body can thus stay after its player
+    /// goes to a different body, for example a body that fell.
+    ///
+    /// The release does not change the rows of the body. A
+    /// [`set_label`](Entity::set_label) line stays. A player that controls no
+    /// body does not change.
+    ///
+    /// Only the gamemode of the session can release a body.
+    ///
+    /// ```
+    /// use ironlark::server::prelude::*;
+    ///
+    /// // A mod leaves the car of a player at its position. `Player`
+    /// // and `Result` come from the `prelude` import above.
+    /// async fn leave_the_car(player: &Player) -> Result<()> {
+    ///     player.release().await
+    /// }
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// - [`Refused`](crate::ErrorKind::Refused) when this mod is not the
+    ///   gamemode of the session.
+    /// - [`Gone`](crate::ErrorKind::Gone) when the player went out of the
+    ///   session.
+    pub async fn release(&self) -> Result<()> {
+        crate::host::entity::release(self.session_id).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::server::session;
+    use crate::testing::{FakePlayer, block_on, set_players};
+    use crate::{Entity, ErrorKind, SessionId};
+
+    #[test]
+    fn a_kept_player_reads_its_body_until_it_goes_out() {
+        let racer = FakePlayer {
+            body: Some(Entity::new(40)),
+            ..FakePlayer::new(SessionId::new(3), "Ada")
+        };
+        let kept = racer.clone().into_player();
+        set_players(vec![racer]);
+        assert_eq!(block_on(kept.body()), Ok(Some(Entity::new(40))));
+
+        set_players(Vec::new());
+        for read in [
+            block_on(kept.body()).map(drop),
+            block_on(kept.profile()).map(drop),
+            block_on(session::player_by_session_id(kept.session_id)).map(drop),
+        ] {
+            assert_eq!(read.map_err(|e| e.kind()), Err(ErrorKind::Gone));
+        }
     }
 }

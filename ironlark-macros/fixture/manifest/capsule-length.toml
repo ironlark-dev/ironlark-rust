@@ -1,0 +1,8 @@
+# refused: a capsule states shape.height, its full height with the caps
+[mod]
+version = "0.1.0"
+[[declares.archetype]]
+id = "body"
+shape.kind = "capsule"
+shape.radius = 0.3
+shape.length = 1.2

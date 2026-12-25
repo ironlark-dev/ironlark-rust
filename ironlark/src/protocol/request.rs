@@ -1,8 +1,7 @@
-//! The addressed act's declaration, and the one awaited verb that reads it.
+//! The declaration of a request, and the send that reads it.
 
 use crate::context::Context;
-use crate::error::{Error, Refusal, Result};
-use crate::ids::RequestId;
+use crate::error::{Refusal, Result};
 use crate::protocol::{decode, encode, resolved};
 use crate::server::player::Player;
 use core::future::Future;
@@ -11,7 +10,7 @@ use prost::Message;
 /// A declared request: the client half asks, the server half answers, and the
 /// answer may be no.
 ///
-/// [`protocol!`](macro@crate::protocol) writes this impl on the request's own
+/// [`declares!`](crate::declares) writes this impl on the request's own
 /// payload type, from an `rpc` inside a `service` block in the mod's
 /// `protocol.proto`. The service's name says which half answers, and
 /// `service Client` is refused where it is written: that direction is not
@@ -26,8 +25,8 @@ use prost::Message;
 ///
 /// It is the one awaited act in the SDK, and the one place a
 /// [`Result`](crate::Result) is an ANSWER somebody waited for rather than a
-/// report. [`client::request`](crate::client::request) is the asking end and
-/// [`respond`](Self::respond) — a method on this type — the answering one. That
+/// report. [`SendRequest::send`](crate::client::SendRequest::send) sends it from
+/// the client half, and [`respond`](Self::respond) gives the reply. That
 /// handler returns `Result<Response, Refusal>`, and both arms ride the same
 /// wire back, so a [`Refusal`](crate::Refusal) reaches the caller as an
 /// [`Error`](crate::Error) of kind [`Refused`](crate::ErrorKind::Refused)
@@ -38,31 +37,29 @@ use prost::Message;
 ///
 /// ```
 /// use ironlark::protocol::RequestSpec;
-/// # mod protocol { ironlark::protocol!("doctest/protocol.proto"); }
-/// // The hidden line is `ironlark::protocol!("../protocol.proto")` over the
-/// // door schema:
+/// # mod protocol { ironlark::declares!("doctest/mod.toml"); }
+/// // The line that the page does not show is
+/// // `mod protocol { ironlark::declares!(); }` for the schema of this example:
 /// //
-/// //     service Server { rpc Open(OpenRequest) returns (Latch); }
-/// //     message OpenRequest { uint32 force = 1; }
+/// // `service Server { rpc Open(OpenRequest) returns (Latch); }`
+/// // `message OpenRequest { uint32 force = 1; }`
 /// //
-/// // Out comes `protocol::OpenRequest` carrying the impl below. `Latch` is
-/// // the answer here and declares a signal of its own in the same schema.
+/// // The result is `protocol::OpenRequest`, with the `impl` below. Here `Latch` is
+/// // the reply. It also declares a signal in the same schema.
 /// assert_eq!(<protocol::OpenRequest as RequestSpec>::NAME, "open");
 ///
-/// // The response type is the schema's too, readable as an associated type.
+/// // The reply type also comes from the schema. You can read it as the `Response` type of the trait.
 /// fn answers_a_latch<R: RequestSpec<Response = protocol::Latch>>() {}
 /// answers_a_latch::<protocol::OpenRequest>();
 /// ```
 ///
-/// # What refuses
+/// # Errors
 ///
-/// Nothing on this trait but [`resolved`](Self::resolved), which answers
-/// [`UnresolvedName`](crate::ErrorKind::UnresolvedName) when no enabled mod
-/// declares [`NAME`](Self::NAME). [`respond`](Self::respond) meets that same
-/// refusal and has no caller to hand it to, so it writes it; its own page says
-/// what that costs. The refusals a caller meets belong to
-/// [`client::request`](crate::client::request), whose page lists them, and the
-/// answering handler's own no is one of them.
+/// The first use of the type gives [`NotDeclared`](crate::ErrorKind::NotDeclared) when no
+/// enabled mod declares [`NAME`](Self::NAME). [`respond`](Self::respond) can give that error
+/// to no function, thus it writes the error in the log. The page of
+/// [`SendRequest`](crate::client::SendRequest) gives each error that the mod that sends the
+/// request can get.
 pub trait RequestSpec: Message + Default {
     /// What the answer carries.
     type Response: Message + Default;
@@ -70,12 +67,6 @@ pub trait RequestSpec: Message + Default {
     /// The declared name: the `rpc`'s name in the manifest charset, so
     /// `rpc Open` declares `open`.
     const NAME: &'static str;
-
-    /// The session's number for this name, resolved on first use and kept, for
-    /// the reason [`SignalSpec::resolved`](super::SignalSpec::resolved) gives.
-    fn resolved() -> Result<RequestId> {
-        resolved::request(Self::NAME)
-    }
 
     /// Answers this request: the handler runs whenever a client half asks the
     /// name this type declares.
@@ -97,24 +88,22 @@ pub trait RequestSpec: Message + Default {
     ///
     /// ```
     /// use ironlark::server::prelude::*;
-    /// # mod protocol { ironlark::protocol!("doctest/protocol.proto"); }
-    /// // A real crate writes `mod protocol;` here. The hidden line is what the
-    /// // generator wrote for
+    /// # mod protocol { ironlark::declares!("doctest/mod.toml"); }
+    /// // In your mod, write `mod protocol { ironlark::declares!(); }` here. The line
+    /// // that the page does not show is the result of these lines
     /// //
-    /// //     service Server { rpc Open(OpenRequest) returns (Latch); }
-    /// //     message OpenRequest { uint32 force = 1; }
+    /// // `service Server { rpc Open(OpenRequest) returns (Latch); }`
+    /// // `message OpenRequest { uint32 force = 1; }`
     /// //
-    /// // in the mod's protocol.proto. `ServerMod`, `Context`, `Player`,
-    /// // `Refusal`, `Result` and `RequestSpec` are the prelude's.
+    /// // in the `protocol.proto` file of the mod. `Context`, `Player`,
+    /// // `Refusal`, `Result` and `RequestSpec` come from the `prelude`.
     /// use protocol::{Latch, OpenRequest};
     ///
-    /// struct Door;
+    /// ironlark::server::hooks!(init);
     ///
-    /// impl ServerMod for Door {
-    ///     async fn init() {
-    ///         // A named handler, which is what a half of any size writes.
-    ///         OpenRequest::respond(open);
-    ///     }
+    /// async fn init() {
+    ///     // A function with a name. All halves, small or large, can use this form.
+    ///     OpenRequest::respond(open);
     /// }
     ///
     /// async fn open(_ctx: Context, _caller: Player, ask: OpenRequest) -> Result<Latch, Refusal> {
@@ -124,9 +113,9 @@ pub trait RequestSpec: Message + Default {
     ///     Ok(Latch { open: true })
     /// }
     ///
-    /// // The same registration as a closure: `ask` is an `OpenRequest` and the
-    /// // answer is a `Latch` because `OpenRequest::respond` says so.
-    /// OpenRequest::respond(|_ctx, _caller, ask| async move {
+    /// // The same function, written in the line with `|_context, _caller, ask|`. `ask` is an `OpenRequest`, and the reply is a
+    /// // `Latch`, because `OpenRequest::respond` tells the types.
+    /// OpenRequest::respond(|_context, _caller, ask| async move {
     ///     Ok(Latch { open: ask.force > 0 })
     /// });
     /// ```
@@ -136,7 +125,7 @@ pub trait RequestSpec: Message + Default {
     ///
     /// # When to register, and what a second one does
     ///
-    /// [`init`](crate::server::ServerMod::init) is the usual place, and it is
+    /// [`init`](crate::server::hooks) is the usual place, and it is
     /// not the only legal one: a handler may be registered at any moment the
     /// half is running. A name asked before anything answers it refuses the
     /// caller, which is the same answer a session gives for a half that never
@@ -167,37 +156,9 @@ pub trait RequestSpec: Message + Default {
     }
 }
 
-#[cfg(target_arch = "wasm32")]
-pub(crate) async fn request<R: RequestSpec>(req: &R) -> Result<R::Response> {
-    let id = R::resolved()?;
-    let bytes = encode(req);
-    match crate::bindings::client::ironlark::host::request::request(id.to_wire(), bytes).await {
-        Ok(answer) => decode(&answer),
-        Err(e) => Err(Error::from_wire(e.code, e.message, e.data)),
-    }
-}
-
-/// Off wasm the answer comes from what a test stated, and otherwise from this
-/// mod's own registered handler, so a client half's logic is testable against
-/// the server half it ships with.
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) async fn request<R: RequestSpec>(req: &R) -> Result<R::Response> {
-    let name = R::NAME;
-    let id = R::resolved()?;
-    let bytes = encode(req);
-    crate::testing::request(name, &bytes)?;
-    if let Some(stated) = crate::testing::configured_response(name) {
-        return decode(&stated);
-    }
-    let caller = crate::testing::FakePlayer::new(crate::ids::SessionId::new(0)).into_player();
-    match crate::host::dispatch::dispatch_request(crate::context::detached(), caller, id, bytes)
-        .await
-    {
-        Ok(answer) => decode(&answer),
-        Err(refusal) => Err(Error::from_wire(
-            crate::error::code::REFUSAL,
-            refusal.to_string(),
-            Vec::new(),
-        )),
-    }
+pub(crate) async fn request<R: RequestSpec>(request: &R) -> Result<R::Response> {
+    let id = resolved::request(R::NAME)?;
+    let bytes = encode(request);
+    let answer = crate::host::request::request::<R>(id, bytes).await?;
+    decode(&answer)
 }

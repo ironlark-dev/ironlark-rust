@@ -1,0 +1,8 @@
+# refused: state machine 'lid' has a state named 'Open'; a declared id is
+[mod]
+version = "0.1.0"
+[[declares.state-machine]]
+id = "lid"
+states = ["closed", "Open"]
+starts-in = "closed"
+transitions = []

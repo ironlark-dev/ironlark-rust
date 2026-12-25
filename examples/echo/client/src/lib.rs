@@ -1,33 +1,28 @@
 mod protocol {
-    ironlark::protocol!("../protocol.proto");
+    ironlark::declares!();
 }
 
 use ironlark::client::prelude::*;
 use protocol::{AdvanceRequest, Value};
 
-struct Echo;
+ironlark::client::hooks!(init, echo);
 
-#[ironlark::hooks("../mod.toml")]
-impl ClientMod for Echo {
-    async fn init() {
-        Value::observe(on_value);
+async fn init() {
+    Value::observe(on_value);
+}
+
+/// The mod's own hook. `mod.toml` binds it to a key by default and the
+/// player rebinds it.
+async fn echo(_ctx: Context, edge: InputEdge) {
+    if edge != InputEdge::Pressed {
+        return;
     }
-
-    /// The mod's own hook. `mod.toml` binds it to a key by default and the
-    /// player rebinds it.
-    async fn echo(_ctx: Context, edge: InputEdge) {
-        if edge != InputEdge::Pressed {
-            return;
-        }
-        match request(&AdvanceRequest { amount: 1 }).await {
-            Ok(answer) => log::info!("the server answered {}", answer.value),
-            Err(e) => log::error!("echo: the server did not answer: {e}"),
-        }
+    match (AdvanceRequest { amount: 1 }).send().await {
+        Ok(answer) => log::info!("the server answered {}", answer.value),
+        Err(e) => log::error!("echo: the server did not answer: {e}"),
     }
 }
 
 async fn on_value(_ctx: Context, _from: SourceId, stated: Value) {
     log::info!("the value is now {}", stated.value);
 }
-
-ironlark::export_client!(Echo);

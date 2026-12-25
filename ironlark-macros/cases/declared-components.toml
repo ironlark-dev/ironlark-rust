@@ -1,0 +1,364 @@
+# Manifests, each with the answer that the SDK and the engine give.
+
+[[case]]
+answer = "accepted"
+manifest = '''
+[mod]
+version = "0.1.0"
+
+[[declares.component]]
+id = "fall"
+fields = [{ id = "drop-height", value = 1.5 }]
+'''
+
+[[case]]
+answer = "refused"
+manifest = '''
+[mod]
+version = "0.1.0"
+
+[[declares.component]]
+id = "transform"
+fields = [{ id = "x", value = 1.0 }]
+'''
+
+[[case]]
+answer = "refused"
+manifest = '''
+[mod]
+version = "0.1.0"
+
+[[declares.component]]
+id = "material"
+fields = [{ id = "x", value = 1.0 }]
+'''
+
+[[case]]
+answer = "refused"
+manifest = '''
+[mod]
+version = "0.1.0"
+
+[[declares.component]]
+id = "label"
+fields = [{ id = "x", value = 1.0 }]
+'''
+
+[[case]]
+answer = "refused"
+manifest = '''
+[mod]
+version = "0.1.0"
+
+[[declares.component]]
+id = "Fall"
+fields = [{ id = "x", value = 1.0 }]
+'''
+
+[[case]]
+answer = "refused"
+manifest = '''
+[mod]
+version = "0.1.0"
+
+[[declares.component]]
+id = "fall"
+fields = [{ id = "drop_height", value = 1.0 }]
+'''
+
+[[case]]
+answer = "refused"
+manifest = '''
+[mod]
+version = "0.1.0"
+
+[[declares.component]]
+id = "fall"
+fields = []
+'''
+
+[[case]]
+answer = "accepted"
+manifest = '''
+[mod]
+version = "0.1.0"
+
+[[declares.component]]
+id = "wide"
+fields = [{ id = "f1", value = 0 }, { id = "f2", value = 0 }, { id = "f3", value = 0 }, { id = "f4", value = 0 }, { id = "f5", value = 0 }, { id = "f6", value = 0 }, { id = "f7", value = 0 }, { id = "f8", value = 0 }, { id = "f9", value = 0 }, { id = "f10", value = 0 }, { id = "f11", value = 0 }, { id = "f12", value = 0 }, { id = "f13", value = 0 }, { id = "f14", value = 0 }, { id = "f15", value = 0 }, { id = "f16", value = 0 }, { id = "f17", value = 0 }, { id = "f18", value = 0 }, { id = "f19", value = 0 }, { id = "f20", value = 0 }, { id = "f21", value = 0 }, { id = "f22", value = 0 }, { id = "f23", value = 0 }, { id = "f24", value = 0 }, { id = "f25", value = 0 }, { id = "f26", value = 0 }, { id = "f27", value = 0 }, { id = "f28", value = 0 }, { id = "f29", value = 0 }, { id = "f30", value = 0 }, { id = "f31", value = 0 }, { id = "f32", value = 0 }, { id = "f33", value = 0 }, { id = "f34", value = 0 }, { id = "f35", value = 0 }, { id = "f36", value = 0 }, { id = "f37", value = 0 }, { id = "f38", value = 0 }, { id = "f39", value = 0 }, { id = "f40", value = 0 }, { id = "f41", value = 0 }, { id = "f42", value = 0 }, { id = "f43", value = 0 }, { id = "f44", value = 0 }, { id = "f45", value = 0 }, { id = "f46", value = 0 }, { id = "f47", value = 0 }, { id = "f48", value = 0 }, { id = "f49", value = 0 }, { id = "f50", value = 0 }, { id = "f51", value = 0 }, { id = "f52", value = 0 }, { id = "f53", value = 0 }, { id = "f54", value = 0 }, { id = "f55", value = 0 }, { id = "f56", value = 0 }, { id = "f57", value = 0 }, { id = "f58", value = 0 }, { id = "f59", value = 0 }, { id = "f60", value = 0 }, { id = "f61", value = 0 }, { id = "f62", value = 0 }, { id = "f63", value = 0 }, { id = "f64", value = 0 }]
+'''
+
+[[case]]
+answer = "refused"
+manifest = '''
+[mod]
+version = "0.1.0"
+
+[[declares.component]]
+id = "wide"
+fields = [{ id = "f1", value = 0 }, { id = "f2", value = 0 }, { id = "f3", value = 0 }, { id = "f4", value = 0 }, { id = "f5", value = 0 }, { id = "f6", value = 0 }, { id = "f7", value = 0 }, { id = "f8", value = 0 }, { id = "f9", value = 0 }, { id = "f10", value = 0 }, { id = "f11", value = 0 }, { id = "f12", value = 0 }, { id = "f13", value = 0 }, { id = "f14", value = 0 }, { id = "f15", value = 0 }, { id = "f16", value = 0 }, { id = "f17", value = 0 }, { id = "f18", value = 0 }, { id = "f19", value = 0 }, { id = "f20", value = 0 }, { id = "f21", value = 0 }, { id = "f22", value = 0 }, { id = "f23", value = 0 }, { id = "f24", value = 0 }, { id = "f25", value = 0 }, { id = "f26", value = 0 }, { id = "f27", value = 0 }, { id = "f28", value = 0 }, { id = "f29", value = 0 }, { id = "f30", value = 0 }, { id = "f31", value = 0 }, { id = "f32", value = 0 }, { id = "f33", value = 0 }, { id = "f34", value = 0 }, { id = "f35", value = 0 }, { id = "f36", value = 0 }, { id = "f37", value = 0 }, { id = "f38", value = 0 }, { id = "f39", value = 0 }, { id = "f40", value = 0 }, { id = "f41", value = 0 }, { id = "f42", value = 0 }, { id = "f43", value = 0 }, { id = "f44", value = 0 }, { id = "f45", value = 0 }, { id = "f46", value = 0 }, { id = "f47", value = 0 }, { id = "f48", value = 0 }, { id = "f49", value = 0 }, { id = "f50", value = 0 }, { id = "f51", value = 0 }, { id = "f52", value = 0 }, { id = "f53", value = 0 }, { id = "f54", value = 0 }, { id = "f55", value = 0 }, { id = "f56", value = 0 }, { id = "f57", value = 0 }, { id = "f58", value = 0 }, { id = "f59", value = 0 }, { id = "f60", value = 0 }, { id = "f61", value = 0 }, { id = "f62", value = 0 }, { id = "f63", value = 0 }, { id = "f64", value = 0 }, { id = "f65", value = 0 }]
+'''
+
+[[case]]
+answer = "accepted"
+manifest = '''
+[mod]
+version = "0.1.0"
+
+[[declares.component]]
+id = "count"
+fields = [{ id = "n", value = 16777216 }]
+'''
+
+[[case]]
+answer = "refused"
+manifest = '''
+[mod]
+version = "0.1.0"
+
+[[declares.component]]
+id = "count"
+fields = [{ id = "n", value = 16777217 }]
+'''
+
+[[case]]
+answer = "accepted"
+manifest = '''
+[mod]
+version = "0.1.0"
+
+[[declares.component]]
+id = "count"
+fields = [{ id = "n", value = 0x10 }]
+'''
+
+[[case]]
+answer = "accepted"
+manifest = '''
+[mod]
+version = "0.1.0"
+
+[[declares.component]]
+id = "count"
+fields = [{ id = "n", value = 0o17 }]
+'''
+
+[[case]]
+answer = "accepted"
+manifest = '''
+[mod]
+version = "0.1.0"
+
+[[declares.component]]
+id = "count"
+fields = [{ id = "n", value = 0b101 }]
+'''
+
+[[case]]
+answer = "accepted"
+manifest = '''
+[mod]
+version = "0.1.0"
+
+[[declares.component]]
+id = "count"
+fields = [{ id = "n", value = 1_000 }]
+'''
+
+[[case]]
+answer = "refused"
+manifest = '''
+[mod]
+version = "0.1.0"
+
+[[declares.component]]
+id = "count"
+fields = [{ id = "n", value = 1e39 }]
+'''
+
+[[case]]
+answer = "refused"
+manifest = '''
+[mod]
+version = "0.1.0"
+
+[[declares.component]]
+id = "count"
+fields = [{ id = "n", value = inf }]
+'''
+
+[[case]]
+answer = "refused"
+manifest = '''
+[mod]
+version = "0.1.0"
+
+[[declares.component]]
+id = "count"
+fields = [{ id = "n", value = nan }]
+'''
+
+[[case]]
+answer = "accepted"
+manifest = '''
+[mod]
+version = "0.1.0"
+
+[[declares.component]]
+id = "sign"
+fields = [{ id = "text", value = "" }]
+'''
+
+[[case]]
+answer = "accepted"
+manifest = '''
+[mod]
+version = "0.1.0"
+
+[[declares.component]]
+id = "sign"
+fields = [{ id = "text", value = " \u200Bx" }]
+'''
+
+[[case]]
+answer = "refused"
+manifest = '''
+[mod]
+version = "0.1.0"
+
+[[declares.component]]
+id = "sign"
+fields = [{ id = "text", value = "two\nlines" }]
+'''
+
+[[case]]
+answer = "refused"
+manifest = '''
+[mod]
+version = "0.1.0"
+
+[[declares.component]]
+id = "sign"
+fields = [{ id = "text", value = "tab\there" }]
+'''
+
+[[case]]
+answer = "refused"
+manifest = '''
+[mod]
+version = "0.1.0"
+
+[[declares.component]]
+id = "sign"
+fields = [{ id = "text", value = "   " }]
+'''
+
+[[case]]
+answer = "refused"
+manifest = '''
+[mod]
+version = "0.1.0"
+
+[[declares.component]]
+id = "sign"
+fields = [{ id = "text", value = "\u200B\u200B" }]
+'''
+
+[[case]]
+answer = "refused"
+manifest = '''
+[mod]
+version = "0.1.0"
+
+[[declares.component]]
+id = "sign"
+fields = [{ id = "text", value = "\u2060" }]
+'''
+
+[[case]]
+answer = "accepted"
+manifest = '''
+[mod]
+version = "0.1.0"
+
+[[declares.component]]
+id = "sign"
+fields = [{ id = "text", value = "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" }]
+'''
+
+[[case]]
+answer = "refused"
+manifest = '''
+[mod]
+version = "0.1.0"
+
+[[declares.component]]
+id = "sign"
+fields = [{ id = "text", value = "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" }]
+'''
+
+[[case]]
+answer = "refused"
+manifest = '''
+[mod]
+version = "0.1.0"
+
+[[declares.component]]
+id = "turn"
+fields = [{ id = "q", value = [0.0, 0.0, 0.0, 1.0] }]
+'''
+
+[[case]]
+answer = "accepted"
+manifest = '''
+[mod]
+version = "0.1.0"
+
+[[declares.component]]
+id = "turn"
+fields = [{ id = "q", value = [0.0, 0.0, 0.0, 1.0], type = "quat" }]
+'''
+
+[[case]]
+answer = "refused"
+manifest = '''
+[mod]
+version = "0.1.0"
+
+[[declares.component]]
+id = "turn"
+fields = [{ id = "q", value = [0.0, 0.0, 1.0], type = "quat" }]
+'''
+
+[[case]]
+answer = "refused"
+manifest = '''
+[mod]
+version = "0.1.0"
+
+[[declares.component]]
+id = "turn"
+fields = [{ id = "q", value = true, type = "number" }]
+'''
+
+[[case]]
+answer = "refused"
+manifest = '''
+[mod]
+version = "0.1.0"
+
+[[declares.component]]
+id = "turn"
+fields = [{ id = "q", value = 1.0, type = "angle" }]
+'''
+
+[[case]]
+answer = "refused"
+manifest = '''
+[mod]
+version = "0.1.0"
+
+[[declares.component]]
+id = "turn"
+fields = [{ id = "q", value = 1.0 }, { id = "q", value = 2.0 }]
+'''

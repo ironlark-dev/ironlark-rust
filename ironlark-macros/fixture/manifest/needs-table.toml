@@ -1,0 +1,5 @@
+# refused: needs are [[needs]] blocks
+[mod]
+version = "0.1.0"
+[needs]
+"ironlark:std" = "^0.1"

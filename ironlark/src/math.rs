@@ -17,7 +17,7 @@
 /// A body faces its own `-z` and yaw turns it about `y`, so at yaw zero
 /// forward is `-z`, behind is `+z`, right is `+x` and up is `+y`. Those are
 /// the only bearings there are. Nothing in the world is north, and a mod that
-/// wants a facing computes it from a yaw rather than from a compass.
+/// wants a rotation computes it from a yaw rather than from a compass.
 ///
 /// [`Vec3::new`] is `const`, so a fixed spot or a fixed offset is a `const`
 /// item beside the handler that uses it rather than three literals inside it.
@@ -25,36 +25,36 @@
 /// `y = 0.0` it sits inside the ground instead of on it.
 ///
 /// ```
-/// // The prelude mints Vec3.
+/// // This line imports `Vec3`.
 /// use ironlark::server::prelude::*;
 ///
-/// // Four metres left of the origin, four metres back, resting on the floor.
+/// // 4 m to the left of the point `(0, 0, 0)`, 4 m back, on the ground.
 /// const PAD: Vec3 = Vec3::new(-4.0, 0.05, 4.0);
-/// // Straight down, for probing the ground under a spot.
+/// // Straight down. Use it to find the ground below a point.
 /// const DOWN: Vec3 = Vec3::new(0.0, -1.0, 0.0);
 /// ```
 ///
 /// # Where one arrives from
 ///
 /// The world hands them back:
-/// [`Entity::translation`](crate::server::Entity::translation) for where an
+/// [`Entity::translation`](crate::Entity::translation) for where an
 /// entity stands, [`RayHit::position`](crate::server::spatial::RayHit::position)
 /// and [`normal`](crate::server::spatial::RayHit::normal) from a cast, the
-/// contact point in [`on_contact`](crate::server::ServerMod::on_contact), and
+/// contact point in [`on_contact`](crate::server::hooks), and
 /// [`SpawnPoint::position`](crate::server::SpawnPoint::position) in every entry
 /// [`spawn_points`](crate::server::map::spawn_points) returns.
 ///
 /// # Where one goes
 ///
-/// [`Entity::set_translation`](crate::server::Entity::set_translation) and
-/// [`set_scale`](crate::server::Entity::set_scale) take one, and so do
+/// [`Entity::set_translation`](crate::Entity::set_translation) and
+/// [`set_scale`](crate::Entity::set_scale) take one, and so do
 /// [`raycast`](crate::server::spatial::raycast) and
 /// [`intersections`](crate::server::spatial::intersections). Spawning takes a
 /// [`SpawnPoint`](crate::server::SpawnPoint) built around one. Everything else goes
 /// through [`Value::Vec3`](crate::server::Value::Vec3) in a
 /// [`Field`](crate::server::Field) written with
-/// [`set_component`](crate::server::Entity::set_component) — which is the same
-/// road the two named setters take, spelled out.
+/// [`set_component`](crate::Entity::set_component). The two named setters
+/// write the same field.
 ///
 /// Every one of those verbs is in the server realm, because the world they
 /// read and write is the server's. The [`client`](crate::client) prelude
@@ -100,7 +100,7 @@ pub struct Vec3 {
 /// It belongs to no realm and both preludes carry it. The verbs that read and
 /// write one are all in the server realm, because a rotation is a fact about
 /// the server's world. The [`client`](crate::client) prelude carries the type
-/// all the same, for the half that draws a facing it read out of the four
+/// all the same, for the half that draws a rotation it read out of the four
 /// floats a payload carried.
 ///
 /// # Where one arrives from and where it goes
@@ -108,12 +108,12 @@ pub struct Vec3 {
 /// One component field takes a quaternion, `rotation` on the `transform` row.
 /// A mod writes it as [`Value::Quat`](crate::server::Value::Quat) inside a
 /// [`Field`](crate::server::Field) handed to
-/// [`Entity::set_component`](crate::server::Entity::set_component), and reads
+/// [`Entity::set_component`](crate::Entity::set_component), and reads
 /// it back the same way from
-/// [`get_component`](crate::server::Entity::get_component). Unlike position
+/// [`get_component`](crate::Entity::get_component). Unlike position
 /// and scale, rotation has no named setter of its own, so the resolved
 /// component and field ids are how a mod addresses it. A mod that needs only a
-/// facing about the vertical is better served by the yaw on
+/// turn about the vertical is better served by the yaw on
 /// [`SpawnPoint`](crate::server::SpawnPoint), which takes an angle in radians and
 /// needs no quaternion at all.
 ///
@@ -132,19 +132,19 @@ pub struct Vec3 {
 /// identity, meaning no rotation, and is the value to start from.
 ///
 /// Nothing shortens the road through
-/// [`set_component`](crate::server::Entity::set_component). Writing a rotation
+/// [`set_component`](crate::Entity::set_component). Writing a rotation
 /// means resolving the `transform` component and its `rotation` field with
 /// [`resolve::component`](crate::server::resolve::component) and
 /// [`resolve::field`](crate::server::resolve::field), then handing over a
 /// [`Field`](crate::server::Field).
 ///
 /// ```
-/// // The prelude mints Quat and Vec3.
+/// // This line imports `Quat` and `Vec3`.
 /// use ironlark::server::prelude::*;
 ///
-/// // A quarter turn about the up axis, as the world hands one back.
-/// let facing = Quat { x: 0.0, y: 0.707, z: 0.0, w: 0.707 };
-/// assert!((facing.y - 0.707).abs() < 0.001);
+/// // A turn around `Y`, the up direction, as the world gives it.
+/// let rotation = Quat { x: 0.0, y: 0.707, z: 0.0, w: 0.707 };
+/// assert!((rotation.y - 0.707).abs() < 0.001);
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Quat {
@@ -161,7 +161,7 @@ pub struct Quat {
 impl Quat {
     /// No rotation at all.
     ///
-    /// What a verb taking a facing is given when the caller has none to state,
+    /// What a verb taking a rotation is given when the caller has none to state,
     /// which is every probe whose shape a turn cannot change and every one
     /// aligned with the world's own axes.
     pub const IDENTITY: Self = Self {
@@ -187,20 +187,19 @@ impl Quat {
 ///
 /// # Where one arrives from and where it goes
 ///
-/// One component field takes a colour, `base_color` on the `material` row.
-/// [`Entity::set_base_color`](crate::server::Entity::set_base_color) is the
+/// One component field takes a colour, `color` on the `material` row.
+/// [`Entity::set_base_color`](crate::Entity::set_base_color) is the
 /// named way to write it, and it is a one-line wrapper over the general road.
 /// That road is [`Value::Rgba`](crate::server::Value::Rgba) inside a
 /// [`Field`](crate::server::Field) handed to
-/// [`set_component`](crate::server::Entity::set_component). Reading the colour
-/// back goes through [`get_component`](crate::server::Entity::get_component),
+/// [`set_component`](crate::Entity::set_component). Reading the colour
+/// back goes through [`get_component`](crate::Entity::get_component),
 /// which is the one direction the named setter does not cover.
 ///
 /// A write reaches every mesh in the entity's subtree, so painting a prop made
 /// of several parts is one call. To paint part of a prop instead, narrow to it
-/// first with [`Entity::part`](crate::server::Entity::part) — a door's handle
-/// rather than the whole door — and every mesh under that part is painted by
-/// the one write.
+/// first with [`Entity::part`](crate::Entity::part), for example the knob of a
+/// door. Then one write paints each mesh under that part.
 ///
 /// # What the host checks
 ///
@@ -220,16 +219,16 @@ impl Quat {
 /// # What is not built
 ///
 /// There is no constructor and no `Default`, so a colour is written field by
-/// field. `material.base_color` is the whole of what a colour can be set on.
+/// field. `material.color` is the whole of what a colour can be set on.
 /// There is no light, no ambient and no per-mod palette.
 ///
 /// ```
-/// // The prelude mints Rgba, Entity, SpawnPoint and Vec3.
+/// // This line imports `Rgba`, `Entity`, `SpawnPoint` and `Vec3`.
 /// use ironlark::server::prelude::*;
 /// # mod protocol { ironlark::declares!("doctest/mod.toml"); }
 ///
-/// // Channels run 0.0 to 1.0, alpha included. `archetype::Door` is what this
-/// // mod's own `[[declares.archetype]]` mints.
+/// // Each of `r`, `g`, `b` and `a` goes from 0.0 to 1.0. `declares!` makes
+/// // `archetype::Door` from the `[[declares.archetype]]` block of this mod.
 /// async fn redden_a_door() {
 ///     let at = SpawnPoint { position: Vec3::new(0.0, 0.0, 4.0), yaw: 0.0 };
 ///     let Ok(door) = Entity::spawn(protocol::archetype::Door, at).await else {

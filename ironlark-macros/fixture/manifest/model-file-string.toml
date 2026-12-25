@@ -1,0 +1,6 @@
+# refused: a model names its file as file.path = "door.glb"
+[mod]
+version = "0.1.0"
+[[declares.model]]
+id = "door"
+file = "door.glb"

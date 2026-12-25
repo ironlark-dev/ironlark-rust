@@ -1,154 +1,134 @@
-//! `#[ironlark::hooks]`: binding a half's entry points to what its manifest
-//! declares, and minting the dispatch the mod's own hooks arrive through.
+//! `ironlark::server::hooks!` and `ironlark::client::hooks!`: the line that names the hook
+//! functions of a half and connects them to the contract.
 
 pub(crate) mod declared;
-mod lift;
+mod generate;
+mod list;
 mod realm;
+mod section;
 
-use crate::manifest::read_manifest;
-use declared::{Half, INIT};
-use proc_macro2::TokenStream;
-use quote::quote;
-use realm::{Realm, named};
-use syn::spanned::Spanned;
-use syn::{ImplItem, ItemImpl, LitStr};
+use crate::manifest::{MANIFEST, Manifest, read_manifest};
+use declared::Half;
+use list::List;
+use proc_macro2::{Ident, TokenStream};
+use realm::{ContractHook, Realm, named};
+use syn::LitStr;
 
-pub fn expand(attr: TokenStream, item: TokenStream) -> TokenStream {
-    let block: ItemImpl = match syn::parse2(item.clone()) {
-        Ok(block) => block,
-        Err(_) => {
-            return syn::Error::new(
-                item.span(),
-                "#[ironlark::hooks] goes on an `impl ServerMod for ..` or \
-                 `impl ClientMod for ..` block",
-            )
-            .to_compile_error();
-        }
-    };
-    match rebuild(attr, &block) {
+pub(crate) enum Named<'a> {
+    Contract(&'a Ident, &'static ContractHook),
+    Input(&'a Ident),
+}
+
+pub fn expand_server(input: TokenStream) -> TokenStream {
+    expand(Realm::Server, input)
+}
+
+pub fn expand_client(input: TokenStream) -> TokenStream {
+    expand(Realm::Client, input)
+}
+
+fn expand(realm: Realm, input: TokenStream) -> TokenStream {
+    match syn::parse2::<List>(input).and_then(|list| rebuild(realm, &list)) {
         Ok(tokens) => tokens,
-        // The block is re-emitted so the half's type still implements its
-        // trait and the refusal below is the only thing a reader has to read.
-        Err(refusal) => {
-            let refusal = refusal.to_compile_error();
-            quote! { #refusal #block }
+        Err(refusal) => refusal.to_compile_error(),
+    }
+}
+
+fn rebuild(realm: Realm, list: &List) -> syn::Result<TokenStream> {
+    let manifest = match (&list.manifest, realm) {
+        (Some(path), Realm::Server) => {
+            return Err(syn::Error::new(
+                path.span(),
+                "`ironlark::server::hooks!` takes only the names of the hook functions",
+            ));
         }
-    }
+        (Some(path), Realm::Client) => path.clone(),
+        (None, _) => LitStr::new(MANIFEST, proc_macro2::Span::call_site()),
+    };
+    let read = match realm {
+        Realm::Server => None,
+        Realm::Client => present(&manifest)?
+            .then(|| read_manifest(&manifest))
+            .transpose()?,
+    };
+    let half = read.as_ref().and_then(|read| read.client.as_ref());
+    let named = names(realm, list, &manifest, read.as_ref(), half)?;
+    generate::generate(realm, &named, half, read.is_some().then_some(&manifest))
 }
 
-fn rebuild(attr: TokenStream, block: &ItemImpl) -> syn::Result<TokenStream> {
-    let manifest = path(attr)?;
-    let realm = Realm::of(block)?;
-    let read = read_manifest(&manifest)?;
-
-    let Some(half) = realm.half_of(&read) else {
-        return Err(syn::Error::new(
-            manifest.span(),
-            format!(
-                "{} has no [declares.{}] section, so this half is not declared to exist; the \
-                 section is what states that the half and its `{INIT}` do",
-                manifest.value(),
-                realm.section()
-            ),
-        ));
-    };
-
-    engine_hooks(&manifest, realm, half, block)?;
-    let split = lift::split(block, realm, half)?;
-    let arms = lift::arms(realm, half, &split)?;
-
-    let mut rebuilt = block.clone();
-    rebuilt.items = split.trait_items;
-    let dispatch = lift::input_dispatch(&arms);
-    if !dispatch.is_empty() {
-        rebuilt.items.push(syn::parse2::<ImplItem>(dispatch)?);
-    }
-    let inherent = lift::inherent(block, &split.lifted);
-    let tracked = realm.tracked();
-
-    Ok(quote! {
-        // Re-reads the manifest on every build, so an edit to its hook list
-        // re-runs the check above and renumbers the dispatch below.
-        const #tracked: &str =
-            include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/", #manifest));
-
-        #rebuilt
-
-        #inherent
-    })
-}
-
-fn path(attr: TokenStream) -> syn::Result<LitStr> {
-    let span = if attr.is_empty() {
-        proc_macro2::Span::call_site()
-    } else {
-        attr.span()
-    };
-    syn::parse2(attr).map_err(|_| {
+/// A half with no manifest at that position has no input hooks.
+fn present(manifest: &LitStr) -> syn::Result<bool> {
+    let directory = std::env::var("CARGO_MANIFEST_DIR").map_err(|_| {
         syn::Error::new(
-            span,
-            "#[ironlark::hooks] takes the manifest path as a string, \
-             as `#[ironlark::hooks(\"../mod.toml\")]`",
+            manifest.span(),
+            "CARGO_MANIFEST_DIR is unset; build with cargo",
         )
-    })
+    })?;
+    Ok(std::path::Path::new(&directory)
+        .join(manifest.value())
+        .is_file())
 }
 
-/// The engine's hooks, checked both ways: the block cannot answer an event the
-/// manifest does not promise, and the manifest cannot promise one the block
-/// leaves out.
-fn engine_hooks(manifest: &LitStr, realm: Realm, half: &Half, block: &ItemImpl) -> syn::Result<()> {
-    for hook in half.engine() {
-        if !realm.engine_hooks().contains(&hook.name.as_str()) {
+fn names<'a>(
+    realm: Realm,
+    list: &'a List,
+    manifest: &LitStr,
+    read: Option<&Manifest>,
+    half: Option<&Half>,
+) -> syn::Result<Vec<Named<'a>>> {
+    let mut named = Vec::with_capacity(list.names.len());
+    for (index, name) in list.names.iter().enumerate() {
+        let written = name.to_string();
+        if list.names[..index].contains(name) {
             return Err(syn::Error::new(
-                manifest.span(),
-                format!(
-                    "[declares.{}] names `{}`, which is no hook of `{}`; its engine hooks are {}, \
-                     and a hook of the mod's own is a table naming its rule",
-                    realm.section(),
-                    hook.name,
-                    realm.trait_name(),
-                    named(realm.engine_hooks().iter().copied())
-                ),
+                name.span(),
+                format!("`{written}` is in the list two times; write each hook one time"),
             ));
         }
-        let written = block.items.iter().any(|item| match item {
-            ImplItem::Fn(written) => written.sig.ident == hook.name,
-            _ => false,
-        });
-        if !written {
-            return Err(syn::Error::new(
-                manifest.span(),
-                format!(
-                    "[declares.{}] names the hook `{}` and this block does not implement it",
-                    realm.section(),
-                    hook.name
-                ),
-            ));
-        }
-    }
-
-    for item in &block.items {
-        let ImplItem::Fn(written) = item else {
-            continue;
-        };
-        let name = written.sig.ident.to_string();
-        if name == INIT || !realm.engine_hooks().contains(&name.as_str()) {
+        if let Some(hook) = realm.hook(&written) {
+            named.push(Named::Contract(name, hook));
             continue;
         }
-        if half.declares(&name).is_none() {
-            return Err(syn::Error::new(
-                written.sig.ident.span(),
-                format!(
-                    "this block implements `{name}` and [declares.{}] does not name it; the host \
-                     reads the manifest without starting the mod, so add `{name}` to hooks in {}",
-                    realm.section(),
-                    manifest.value()
-                ),
-            ));
+        if half.and_then(|half| half.declares(&written)).is_some() {
+            named.push(Named::Input(name));
+            continue;
         }
+        return Err(syn::Error::new(
+            name.span(),
+            not_a_hook(realm, &written, manifest, read, half),
+        ));
     }
+    Ok(named)
+}
 
-    Ok(())
+fn not_a_hook(
+    realm: Realm,
+    written: &str,
+    manifest: &LitStr,
+    read: Option<&Manifest>,
+    half: Option<&Half>,
+) -> String {
+    let contract = named(realm.contract().iter().map(|hook| hook.name));
+    let section = realm.section();
+    let said = format!("`{written}` is not a hook of a {section} half. The hooks are {contract}");
+    match (realm, read, half) {
+        (Realm::Server, _, _) => said,
+        (Realm::Client, None, _) => format!(
+            "{said}. The input hooks come from [declares.client] in {}, and that file is not there",
+            manifest.value()
+        ),
+        (Realm::Client, Some(_), None) => format!(
+            "{said}. {} has no input hooks: an input hook is a record in input-hooks under \
+             [declares.client]: {{ id = \"{}\" }}",
+            manifest.value(),
+            written.replace('_', "-")
+        ),
+        (Realm::Client, Some(_), Some(half)) => format!(
+            "{said}, and the input hooks of [declares.client] in {}: {}",
+            manifest.value(),
+            named(half.input().map(|hook| hook.handler.as_str()))
+        ),
+    }
 }
 
 #[cfg(test)]

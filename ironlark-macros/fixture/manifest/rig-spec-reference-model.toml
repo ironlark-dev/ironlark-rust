@@ -1,0 +1,6 @@
+# refused: names its own file as file.path
+[mod]
+version = "0.1.0"
+[[declares.rig-spec]]
+id = "humanoid"
+reference-model = "humanoid"

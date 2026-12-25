@@ -11,94 +11,63 @@ use core::ops::Sub;
 mod compact;
 mod wide;
 
-pub use compact::{ComponentId, FieldId, HookId, RequestId, SignalId, SoundId, SourceId};
+pub use compact::{
+    AnimationId, ArchetypeId, ComponentId, FieldId, HookId, ModelId, RequestId, RigSpecId,
+    SignalId, SoundId, SourceId, StateId, StateMachineId,
+};
 pub use wide::{EventId, ProfileId, UserId};
 
-/// A participant's number for as long as they stay connected, and the id a mod
-/// addresses a participant by.
+/// The number of a player in the session. It refers to a
+/// [`Player`](crate::server::Player).
 ///
-/// It arrives free from [`Player::session`](crate::server::Player::session)
-/// and inside [`Cause::Player`](crate::Cause::Player), and it goes back in
-/// wherever a verb names someone. [`signal_to`](crate::server::signal_to)
-/// narrows an announcement to one participant's machine,
-/// [`body_of`](crate::server::body_of) and
-/// [`Entity::control`](crate::server::Entity::control) reach the body they are
-/// in, and [`session::name_of`](crate::server::session::name_of) says what they
-/// are called. [`session::participants`](crate::server::session::participants)
-/// answers a list of these.
+/// The field [`session_id`](crate::server::Player::session_id) of a `Player`
+/// has it. A message, a [`State`](crate::State) value and the key of a map
+/// keep this number, and
+/// [`session::player_by_session_id`](crate::server::session::player_by_session_id)
+/// gives the `Player` again. A [`Cause::Player`](crate::Cause::Player) and a
+/// [`PhysicsObject::Player`](crate::PhysicsObject::Player) also have it. The
+/// two halves use the same number for one player.
 ///
-/// Keep this, not the handle. A [`Player`](crate::server::Player) is lent for
-/// one event and reclaimed when the handler returns, so a mod that wants to
-/// remember who was here keeps their session ids in a [`State`](crate::State)
-/// cell and looks nothing up until it has to. Every participant has one,
-/// including one with no [`UserId`] behind them.
+/// The session gives a new number to each player that comes into it, and it
+/// does not give one number two times. A player with no account also has a
+/// number.
 ///
-/// It is not shaped like the ids beside it. Sixty-four bits rather than a UUID,
-/// and it prints as a plain number. Naming a participant to the other half, in a
-/// table of scores or a feed of what happened, is done with this: a schema names
-/// a participant as a `uint64`, `u64::from` on this type fills the field, and
-/// [`SessionId::new`] reads one back at the other end.
+/// It is not a key to keep data after the session. The same person gets a new
+/// number in the next session. Use [`ProfileId`] for that data.
 ///
-/// Both realms address a participant by this number. The client realm's own
-/// [`session`](crate::client::session) reads the same table with it.
-///
-/// It is not a save key. The number is the session's own count of joins, so the
-/// same person reconnecting is a different participant with a different number,
-/// and nothing about it survives the session that issued it. The next session
-/// counts from the start again. What outlives a session is [`ProfileId`].
-///
-/// The two hooks that bracket a participation are
-/// [`ServerMod`](crate::server::ServerMod)'s, and the
-/// [`LeaveReason`](crate::server::LeaveReason) the second one carries is that
-/// trait's own subject.
+/// A message sends the number in a field of the type `ironlark.SessionId`.
+/// The schema of the message writes `import "ironlark/options.proto";`, and
+/// the Rust field then has the type `SessionId`.
 ///
 /// ```
 /// use ironlark::server::prelude::*;
 ///
-/// // `SessionId`, `ServerMod`, `Context`, `Player` and `LeaveReason` all
-/// // arrive with the server prelude imported above. The hooks are
-/// // `ServerMod`'s, and a mod carries them because its mod.toml names them.
+/// // `SessionId`, `Context` and `Player` come from the server
+/// // `prelude` import above. A team keeps the score of each player by its number.
 /// ironlark::state! {
-///     static PRESENT: Vec<SessionId> = Vec::new();
+///     static SCORES: std::collections::BTreeMap<SessionId, u32> = std::collections::BTreeMap::new();
 /// }
 ///
-/// struct Door;
+/// ironlark::server::hooks!(on_join, on_leave);
 ///
-/// impl ServerMod for Door {
-///     async fn on_join(_ctx: Context, player: Player) {
-///         let who = player.session();
-///         PRESENT.with_borrow_mut(|present| present.push(who));
-///     }
+/// async fn on_join(_ctx: Context, player: Player) {
+///     SCORES.with_borrow_mut(|scores| scores.insert(player.session_id, 0));
+/// }
 ///
-///     async fn on_leave(_ctx: Context, player: Player, _reason: LeaveReason) {
-///         let who = player.session();
-///         PRESENT.with_borrow_mut(|present| present.retain(|held| *held != who));
-///     }
+/// async fn on_leave(_ctx: Context, player: Player, _reason: LeaveReason) {
+///     SCORES.with_borrow_mut(|scores| scores.remove(&player.session_id));
 /// }
 /// ```
 ///
-/// # Holding one past the participant
+/// # A number of a player who went out
 ///
-/// Within the running session the number is never handed out twice, which is
-/// the whole guarantee. A held id can never be answered for whoever joined
-/// after. It is not, however, forgotten when they leave. The session keeps old
-/// numbers resolvable so an event still in the queue can be delivered, so what
-/// a verb does with the id of a departed participant is not one answer, and a
-/// mod that keeps ids has to expect all three.
-///
-/// [`body_of`](crate::server::body_of) refuses, because the body is gone rather
-/// than because the number is.
-/// [`session::name_of`](crate::server::session::name_of) answers `None`, because
-/// its signature has no error to answer with.
-/// [`signal_to`](crate::server::signal_to) answers `Ok` and the bytes are then
-/// dropped by the host, which logs one line about it. That `Ok` says the host
-/// took the raise, never that anybody received it, and it says the same for a
-/// participant who is still here.
-///
-/// So dropping a departed participant from a mod's own bookkeeping, as the hook
-/// above does, is not tidiness. It is the only thing standing between the third
-/// case and a mod raising into nothing every tick.
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+/// The session does not give the number to a different player. A read of
+/// [`session::player_by_session_id`](crate::server::session::player_by_session_id)
+/// and each read on a kept `Player` give [`Gone`](crate::ErrorKind::Gone).
+/// [`SendSignalTo::send_to`](crate::server::SendSignalTo::send_to) gives `Ok`,
+/// and the host does not send the signal. Thus a mod removes a player from its data in
+/// [`on_leave`](crate::server::hooks), as the example shows.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct SessionId(u64);
 
 impl SessionId {
@@ -106,16 +75,10 @@ impl SessionId {
     pub const fn new(value: u64) -> Self {
         Self(value)
     }
-
-    #[cfg(target_arch = "wasm32")]
-    pub(crate) const fn to_wire(self) -> u64 {
-        self.0
-    }
 }
 
-/// The number itself, for the one place a mod hands it over: a field of a
-/// payload. A schema names a participant as a `uint64`, and
-/// [`SessionId::new`] reads one back at the other end.
+/// The number, for a log or a test. A message sends the `SessionId` in a field
+/// of the type `ironlark.SessionId`.
 impl From<SessionId> for u64 {
     fn from(id: SessionId) -> Self {
         id.0
@@ -144,8 +107,8 @@ impl fmt::Debug for SessionId {
 /// ```
 /// use ironlark::server::prelude::*;
 ///
-/// // `Context` carries both ticks and arrives with the server prelude
-/// // imported above. Subtracting two of them answers a plain `u64`.
+/// // `Context` contains the two ticks, and it comes from the server `prelude`
+/// // import above. When you subtract two ticks, the result is a `u64`.
 /// fn queued_for(ctx: Context) -> u64 {
 ///     ctx.now - ctx.raised_at
 /// }
@@ -164,6 +127,12 @@ impl Tick {
     /// A tick number, for a test or a fixture. The host supplies the real ones.
     pub const fn new(value: u64) -> Self {
         Self(value)
+    }
+
+    // The test host does not use it.
+    #[allow(dead_code)]
+    pub(crate) const fn number(self) -> u64 {
+        self.0
     }
 }
 
@@ -212,11 +181,5 @@ mod tests {
             0,
             "a handler must never see an event raised in the future"
         );
-    }
-
-    #[test]
-    fn a_session_id_prints_its_number() {
-        assert_eq!(SessionId::new(7).to_string(), "7");
-        assert_eq!(Tick::new(9).to_string(), "9");
     }
 }

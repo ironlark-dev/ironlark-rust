@@ -20,6 +20,8 @@ use proc_macro2::TokenStream;
 use read::Declarations;
 use syn::LitStr;
 
+const SCHEMA: &str = "protocol.proto";
+
 /// A mod's protocol: what it declares, and the types that travel.
 pub(crate) struct Protocol {
     pub(crate) declarations: Declarations,
@@ -28,26 +30,28 @@ pub(crate) struct Protocol {
     pub(crate) payloads: Vec<generate::Generated>,
 }
 
-/// The whole of `protocol!`: read the schema named by the one string it takes,
-/// then mint the types and the specs.
-pub fn expand(input: TokenStream) -> TokenStream {
-    let schema: LitStr = match syn::parse2(input) {
-        Ok(schema) => schema,
-        Err(_) => {
-            return syn::Error::new(
-                proc_macro2::Span::call_site(),
-                "`protocol!` takes the path to the mod's schema as a string, as \
-                 `ironlark::protocol!(\"../protocol.proto\")`",
-            )
-            .to_compile_error();
-        }
+/// The types and the declarations of the `protocol.proto` in the folder of `manifest`. Nothing
+/// when the mod has no `protocol.proto`.
+pub(crate) fn beside(manifest: &LitStr) -> syn::Result<TokenStream> {
+    let directory = std::env::var("CARGO_MANIFEST_DIR").map_err(|_| {
+        syn::Error::new(
+            manifest.span(),
+            "CARGO_MANIFEST_DIR is unset; build with cargo",
+        )
+    })?;
+    let written = std::path::Path::new(&manifest.value()).with_file_name(SCHEMA);
+    let Some(written) = written.to_str() else {
+        return Err(syn::Error::new(
+            manifest.span(),
+            "the manifest path is not UTF-8",
+        ));
     };
-    let minted = read_protocol(&schema)
-        .and_then(|protocol| items::expand(&schema, &protocol.declarations, protocol.payloads));
-    match minted {
-        Ok(tokens) => tokens,
-        Err(refusal) => refusal.to_compile_error(),
+    if !std::path::Path::new(&directory).join(written).is_file() {
+        return Ok(TokenStream::new());
     }
+    let schema = LitStr::new(written, manifest.span());
+    let protocol = read_protocol(&schema)?;
+    items::expand(&schema, &protocol.declarations, protocol.payloads)
 }
 
 /// Reads the `protocol.proto` named by `lit`, resolved against the directory

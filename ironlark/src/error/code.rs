@@ -1,0 +1,11 @@
+pub const REFUSAL: u32 = 1;
+pub const TOO_LARGE: u32 = 2;
+pub const NOT_DECLARED: u32 = 3;
+pub const OVERLOADED: u32 = 4;
+pub const NOT_CARRIED: u32 = 6;
+pub const NO_TRANSITION: u32 = 7;
+pub const GONE: u32 = 8;
+pub const UNAVAILABLE: u32 = 9;
+pub const ALREADY_IN_STATE: u32 = 10;
+pub const STALE: u32 = 11;
+pub const DECIDED_BY_PLAYER: u32 = 12;

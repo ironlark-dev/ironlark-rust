@@ -1,0 +1,6 @@
+# refused: a sound is named 'Press'; a declared id is
+[mod]
+version = "0.1.0"
+[[declares.sound]]
+id = "Press"
+file.path = "press.wav"

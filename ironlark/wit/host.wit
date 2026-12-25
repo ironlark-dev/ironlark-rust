@@ -21,11 +21,16 @@ interface types {
   type profile-id = uuid;
   /// Never reused within the session that issued it, and present for every
   /// participant including bots. Never a save key, and nothing about it
-  /// outlives the session that minted it.
+  /// outlives the session that minted it. A call naming a player who has left
+  /// answers gone (code 8); one the session never issued is refused (code 1).
   type session-id = u64;
-  /// Generational per instance: entity ids are reused, the token is not, so a
-  /// stale holder can never address this tick's stranger.
-  type instance-token = u64;
+  /// One number for the whole session, the same on the host and on every
+  /// peer, never 0 and never reused. Holding it grants nothing: every call
+  /// checks reach again. One that named an entity which has left answers gone
+  /// (code 8), for good, and so does 0; one naming what is not here now but may
+  /// come back answers unavailable (code 9); one the session never minted is
+  /// refused (code 1).
+  type entity = u64;
 
   /// Compact ids: names resolve once (see `resolve`), hot verbs take the id.
   /// An id lives for the session that issued it. Never persisted, never a
@@ -38,6 +43,18 @@ interface types {
   /// `resolve` has no hook function.
   type hook-id = u32;
   type sound-id = u32;
+  /// A declared model.
+  type model-id = u32;
+  /// A rig-spec: one a mod declares, or the own skeleton of one model file.
+  type rig-spec-id = u32;
+  /// A declared archetype.
+  type archetype-id = u32;
+  /// A declared animation, named by its block's id.
+  type animation-id = u32;
+  /// A declared state machine.
+  type state-machine-id = u32;
+  /// One state of a declared state machine, unique across machines.
+  type state-id = u32;
   type component-id = u32;
   /// One dotted path within one component, numbered on first resolve.
   type field-id = u32;
@@ -52,7 +69,7 @@ interface types {
 
   /// Who caused an event. Five cases, closed: it answers WHO, so a node (a
   /// WHERE) and a timer (a WHEN) are deliberately absent — behind a timer
-  /// stands the mod that armed it. No case carries a handle: authority is the
+  /// stands the mod that armed it. No case carries authority: it is the
   /// dispatcher's to grant, never a passenger on a fact.
   variant cause {
     /// The tick, map load and unload, physics, the default spawn.
@@ -69,9 +86,9 @@ interface types {
     platform,
   }
 
-  /// What every hook but `init` receives first. Three fields and they are
-  /// final: a record's field set cannot grow, so everything later about an
-  /// event arrives as a function taking the id.
+  /// Each hook but `init` gets this record first. The record has three
+  /// fields. It cannot get more fields, thus a function with the `event-id`
+  /// gives each other fact.
   record context {
     /// This event's identity; every function about the event takes it.
     id: event-id,
@@ -79,8 +96,8 @@ interface types {
     /// is why it is carried: judging a shot, reconciling a prediction and
     /// re-sorting two events delivered out of order all need it.
     raised-at: u64,
-    /// The tick this handler is running on. Equal to `raised-at` only when
-    /// nothing queued in between.
+    /// The tick when the hook operates. It is the same as `raised-at` only
+    /// when no other item was in the queue before.
     now: u64,
   }
 
@@ -88,19 +105,19 @@ interface types {
   record quat { x: f32, y: f32, z: f32, w: f32 }
   record rgba { r: f32, g: f32, b: f32, a: f32 }
 
-  /// A thing the physics world reports: a spatial query answers with these and
-  /// a contact edge arrives carrying one. One vocabulary, so the same three
-  /// cases mean the same thing whether they were asked for or arrived on an
-  /// event.
+  /// An item that `raycast`, `intersections` and `on-contact` give. Thus the
+  /// three values have the same meaning in the three locations.
   variant physics-object {
-    /// A participant's body, as the number that addresses them.
-    player(session-id),
-    /// The owning mod's full entity id; "" when no enabled archetype owns it
-    /// or its owner never gave it one.
-    entity(string),
-    /// The map's own geometry.
+    /// A body a player controls.
+    player(player-body),
+    /// Any other entity: an instance, or a body nobody controls.
+    entity(entity),
+    /// The map, not an entity.
     map-geometry,
   }
+
+  /// A player and the body they control.
+  record player-body { player: session-id, body: entity }
 
   /// The closed value vocabulary the host applies to component fields. A new
   /// settable component is a registration, not a WIT change; a new shape here
@@ -120,61 +137,104 @@ interface types {
 /// that is not the one in flight is refused, never answered for the current one.
 /// Synchronous like `resolve`: these read state the store already holds.
 interface event {
-  use types.{error, cause, event-id, instance-token};
+  use types.{error, cause, event-id};
 
   /// Who caused this event. Absent where the realm cannot name one: a client
   /// half does not know the participant at its own machine.
   cause-of: func(event: event-id) -> result<option<cause>, error>;
-
-  /// The subject instance's generational token, for a handler that holds a
-  /// handle across events. An event with no subject refuses.
-  instance-of: func(event: event-id) -> result<instance-token, error>;
 }
 
-/// Names resolve once to compact ids, at init; one numbering serves every
-/// guest and the wire, assigned when the enabled set publishes and carried by
-/// the session announce. A bare name is the caller's own declaration; a name
-/// with `:` is a declared cross-mod reference. An undeclared name is
-/// refused here, at init, not discovered dead mid-session.
+/// Each function changes a name into a number, one time, in `init`. All
+/// mods and all peers use the same numbers. The host sets the numbers when it
+/// makes the list of the enabled mods, and the session sends them to each
+/// peer. A name with no `:` is a declaration of the mod that uses the
+/// function. A name with `:` is a declaration of a different mod. A name that
+/// is not declared gets an error here, in `init`, not subsequently.
 interface resolve {
-  use types.{error, signal-id, request-id, sound-id, component-id, field-id, source-id};
+  use types.{error, signal-id, request-id, sound-id, model-id, animation-id, archetype-id, component-id, field-id, source-id, state-machine-id, state-id};
 
   signal: func(name: string) -> result<signal-id, error>;
   request: func(name: string) -> result<request-id, error>;
   sound: func(name: string) -> result<sound-id, error>;
-  /// A host-published accessible component.
+  model: func(name: string) -> result<model-id, error>;
+  animation: func(name: string) -> result<animation-id, error>;
+  archetype: func(name: string) -> result<archetype-id, error>;
+  state-machine: func(name: string) -> result<state-machine-id, error>;
+  /// A state of a resolved state machine, by the name its block writes.
+  state: func(state-machine: state-machine-id, name: string) -> result<state-id, error>;
+  /// An engine component, or a declared one: bare for its own mod, else `<author>:<mod>/component/<id>`.
   component: func(name: string) -> result<component-id, error>;
-  /// A dotted path within a component; the world validates it at first use.
+  /// A field the component declares, or any dotted path of an engine component.
   field: func(component: component-id, path: string) -> result<field-id, error>;
   /// An enabled mod's full id, for signal-origin policy compares.
   source: func(name: string) -> result<source-id, error>;
+  /// The number of the mod that uses this function. `source` gives the same number
+  /// for the full `id` of that mod.
+  own-source: func() -> result<source-id, error>;
 }
 
-/// The participant: whoever occupies the player role, backed by a User or
-/// not. Host-owned, lent per event as `borrow<player>` — the stamped identity
-/// an author cannot fabricate or store. Additive methods (team, role,
-/// spectator) are free later on an import resource; never flatten it.
+/// What the session's mods declare, the same answer on both halves. Settled
+/// before any mod code runs and fixed while it runs, except that a mod the
+/// session drops takes its models with it. Ids are this peer's own; names are
+/// the same on every peer.
+interface content {
+  use types.{model-id, rig-spec-id, source-id};
+
+  /// A model that can be shown this session. Two models fit the same bodies
+  /// when their `rig-spec` is equal.
+  record model { id: model-id, name: string, rig-spec: rig-spec-id, declared-by: source-id }
+  /// Up to 256 models in id order, and the id the next answer starts from.
+  record model-page { models: list<model>, resume: option<model-id> }
+  /// The models of the session from `resume`. When `resume` is none, the models
+  /// from the first model.
+  models: func(resume: option<model-id>) -> model-page;
+
+  /// A rig-spec; `name` is none for the own skeleton of one model file.
+  record rig-spec { id: rig-spec-id, name: option<string> }
+  /// Up to 256 rig-specs in id order, and the id the next answer starts from.
+  record rig-spec-page { rig-specs: list<rig-spec>, resume: option<rig-spec-id> }
+  /// The `rig-spec` items of the session from `resume`. When `resume` is none,
+  /// the items from the first item.
+  rig-specs: func(resume: option<rig-spec-id>) -> rig-spec-page;
+}
+
+/// A player in the session: a person with an account, or a player with no
+/// account. A hook gets the player of its `event` as `borrow<player>`. The two
+/// numbers of a player do not change while the player is in the session.
+/// Thus a mod can keep them and read the player again from a different hook.
+/// A read with the `session-id` of a player who went out gives `gone`.
+///
+/// The host examines the `reach` of each write against the `event` in progress,
+/// not against a player that the mod keeps. A new method on this resource does
+/// not change the exports. Do not replace the resource with a record.
 interface player {
   use types.{error, user-id, profile-id, session-id};
-  use entity.{handle as entity-handle};
+  use session.{player as session-player};
 
   resource player {
-    /// Session-immutable snapshot; a bot has none.
+    /// The account of the player. A player with no account has none.
     user: func() -> option<user-id>;
-    /// Live read — the persona hot-swaps mid-session, so never cache it
-    /// across an await. A server-owned NPC may have a profile and no user.
-    profile: async func() -> option<profile-id>;
     session: func() -> session-id;
-    /// The controlled body, while handling this participant's event.
-    body: async func() -> result<entity-handle, error>;
+    /// The name that other players see. It is not empty.
+    name: func() -> string;
   }
+
+  /// The player who has the account `user-id`. None when no player in the
+  /// session has that account.
+  player-by-user-id: async func(user-id: user-id) -> result<option<session-player>, error>;
+
+  /// The `profile` that `player` uses at this time. It can change during the
+  /// session, thus do not keep it across an `await`. A player of the server
+  /// can have a `profile` and no account. `gone` when `player` is not in the
+  /// session.
+  profile: async func(player: session-id) -> result<option<profile-id>, error>;
 }
 
 interface log {
   enum level { trace, debug, info, warn, error }
   /// Message length is capped and delivery throttled per mod; the refusal
   /// carries the published cap.
-  log: func(lvl: level, msg: string);
+  log: func(level: level, message: string);
 }
 
 /// The signal bus: a raise announces something to whoever subscribed
@@ -186,10 +246,10 @@ interface log {
 interface signal {
   use types.{error, signal-id};
 
-  /// Synchronous, because a raise awaits nothing: success means the host took
-  /// it, and overload — a full queue, or too many raises in one tick — is a
-  /// typed refusal on every route. A raise made before the realm's mods are all
-  /// up queues until they are.
+  /// This function does not wait. A result with no error tells that the host
+  /// has the signal. When the queue is full, or the mod sent too many signals
+  /// in one tick, the result is an error with code 4. A signal that a mod sends
+  /// before the other mods of its half start stays in the queue until they start.
   signal: func(signal: signal-id, payload: list<u8>) -> result<_, error>;
 
   /// Idempotent, no replay; subscriptions die with the mod.
@@ -234,116 +294,337 @@ interface audio {
   /// own verb rather than as a case here.
   enum bus { effects, environment, music, %interface }
 
-  /// The host reads one param, "volume": number 0.0..=1.0, clamped.
+  /// The host reads one value, "volume": a number from 0.0 to 1.0. The host
+  /// changes a number out of that range to the nearest limit.
   play: async func(sound: sound-id, bus: bus, params: list<tuple<string, field-value>>) -> result<_, error>;
 }
 
-/// The session: who is connected, and the server-resolved facts
-/// about one of them as named string values. Read-only; the host owns the table.
+/// The session: the players in it, and the body that each player controls.
+/// The two halves import it. It does not change the session.
 interface session {
-  use types.{session-id};
+  use types.{error, session-id, user-id, entity};
 
-  /// Everyone connected right now. A snapshot: someone may arrive or leave
-  /// before the caller acts on the answer.
-  participants: async func() -> list<session-id>;
+  /// The account of a player.
+  record user { id: user-id }
 
-  /// The one fact served is the display name, under "name". Unknown = empty
-  /// list. Names are not identities: address by id, show by name.
-  get-all: async func(player: session-id) -> list<tuple<string, string>>;
+  /// One player in the session. A player with no account has no `user`. The
+  /// host gives each player a name that is not empty.
+  record player { session-id: session-id, name: string, user: option<user> }
+
+  /// Each player who is in the session at this time, in the sequence of the
+  /// session numbers. A player can come or go before the mod uses the list.
+  players: async func() -> result<list<player>, error>;
+
+  /// The player with the number `session-id`. `gone` when the player is not in
+  /// the session.
+  player-by-session-id: async func(session-id: session-id) -> result<player, error>;
+
+  /// The body that `player` controls at this time. None when `player` controls
+  /// no body. `gone` when `player` is not in the session. A mod that keeps the
+  /// body gets each change of body from `on-control-changed`.
+  body-of: async func(player: session-id) -> result<option<entity>, error>;
 }
 
-/// Server-realm entity verbs. Creation and control are
-/// separate; the verb set is fixed and capability grows by whitelisting
-/// components, never by adding verbs. Reach is the ownership rule's.
-interface entity {
-  use types.{error, session-id, vec3, field-value, component-id, field-id};
-
-  /// Opaque host-issued handle; mods cannot fabricate one.
-  resource handle;
-
-  record spawn-point { position: vec3, yaw: f32 }
-
-  /// A bare archetype is the caller's own declaration; `:` names another
-  /// mod's. What you spawn is yours to move and remove; its interact and
-  /// contact events go to the declaring mod.
-  spawn: async func(archetype: string, at: spawn-point) -> result<handle, error>;
-
-  /// Gamemode-only: binds a participant's camera and input to a
-  /// body. An already-possessed body is released first.
-  control: async func(player: session-id, entity: borrow<handle>) -> result<_, error>;
-
-  /// Inverse of `control`, likewise the gamemode's alone.
-  release: async func(entity: borrow<handle>) -> result<_, error>;
-
-  /// Consumes the handle: the entity is gone and the handle is spent, even on
-  /// refusal. Only the spawner may despawn.
-  despawn: async func(entity: handle) -> result<_, error>;
+/// The reads of an entity, which both realms import and which need no reach.
+interface entity-reads {
+  use types.{error, entity, field-value, component-id, field-id};
 
   record component-field {
     field: field-id,
     value: field-value,
   }
 
-  /// Write fields into one registered component. Only whitelisted components;
+  /// The values of the fields in `fields` of one component, in the sequence of
+  /// `fields`, in the form that `set-component` writes them.
+  get-component: async func(
+    entity: entity,
+    component: component-id,
+    fields: list<field-id>,
+  ) -> result<list<component-field>, error>;
+}
+
+/// Server-realm entity verbs. Creation and control are
+/// separate. Reach is the ownership rule's; reading needs none.
+interface entity {
+  use types.{error, entity, session-id, vec3, component-id, model-id, animation-id, archetype-id, state-machine-id, state-id, source-id};
+  use entity-reads.{component-field};
+
+  record spawn-point { position: vec3, yaw: f32 }
+
+  /// Everything `spawn` takes, built before the call; building it waits for nothing.
+  resource spawn-plan {
+    constructor(archetype: archetype-id, at: spawn-point);
+    /// The spawn model. It shows below each model that a mod shows. No
+    /// function removes it. It stops when the mod that declares it goes out.
+    model: func(model: model-id);
+    /// The `id` of the entity from its first tick, the same as `set-id` gives. If
+    /// `set-id` does not accept the `id`, the spawn gives an error and makes no entity.
+    id: func(id: string);
+  }
+
+  /// Spawns a declared archetype and spends the plan; a refused model spawns
+  /// nothing. Yours to move and remove; its events go to its declaring mod.
+  spawn: async func(plan: spawn-plan) -> result<entity, error>;
+
+  /// Gives the view and the input of `player` to the body `entity`. Only the
+  /// gamemode can do this, and a different mod gets `refused`. A body that a
+  /// different player controls is released first. `entity` is a body of the
+  /// engine or an instance of an archetype that declares a `shape`. For a
+  /// different entity, the host gives an error with code 100 and its text.
+  control: async func(player: session-id, entity: entity) -> result<_, error>;
+
+  /// The opposite of `control`: the body that `player` controls stops its
+  /// control. Only the gamemode can do this, and a different mod gets
+  /// `refused`. A player that controls no body does not change. `gone` when
+  /// `player` is not in the session.
+  release: async func(player: session-id) -> result<_, error>;
+
+  /// The item that a body turns with: the view of its player at each tick, or
+  /// the direction of its travel. When the body does not travel, it keeps its
+  /// direction.
+  enum facing { view, travel }
+
+  /// Sets the item that the body turns with. The value stays when the control
+  /// of the body changes. `view` gets an error on a body that no player controls.
+  set-facing: async func(entity: entity, facing: facing) -> result<_, error>;
+
+  /// The entity leaves the world, and every call naming it answers gone from
+  /// then on. Only its spawner, or a mod a grant lets remove it, may despawn.
+  despawn: async func(entity: entity) -> result<_, error>;
+
+  /// Write fields into one registered or declared component. Only whitelisted components;
   /// an insertable row is attached by its first write. A player's body only
   /// while handling that player's event, or a declared row. A
   /// write restating the held value is dropped.
   set-component: async func(
-    entity: borrow<handle>,
+    entity: entity,
     component: component-id,
     fields: list<component-field>,
   ) -> result<_, error>;
 
-  /// Inverse of `set-component`, gated exactly like it, reads included: a
-  /// standing read of every body is a positional feed of the whole server.
-  get-component: async func(
-    entity: borrow<handle>,
-    component: component-id,
-    fields: list<field-id>,
-  ) -> result<list<component-field>, error>;
+  /// Resolve a named descendant of any entity by its authored scene path
+  /// ("body/skin"). The part is an entity whose number lasts as long as its
+  /// body; while the model the body shows lacks the path, calls naming the part
+  /// answer unavailable. Errors while no shown model has the part yet; retry on
+  /// a later tick.
+  part: async func(entity: entity, path: string) -> result<entity, error>;
 
-  /// Resolve a named descendant by its authored scene path ("body/skin").
-  /// Errors while the part does not exist yet; retry on a later tick.
-  part: async func(entity: borrow<handle>, path: string) -> result<handle, error>;
+  /// Gives the entity its one `id`. Only the owner of the entity can do this. The
+  /// owner is the mod that did the `spawn`, or if no mod did the `spawn`, the mod that
+  /// declares the archetype. A different mod gets `refused`, and the message gives
+  /// the name of the owner. A second `set-id` replaces the `id`.
+  ///
+  /// An `id` has names with `/` or `:` between them. Each name has the form of a
+  /// declared name. The host does not accept an `id` that a different entity has.
+  set-id: async func(entity: entity, id: string) -> result<_, error>;
 
-  /// Give an entity a stable, findable id in the caller's namespace. An id
-  /// is per mod and additive, and it routes nothing: an event reaches the mod
-  /// that declared the archetype, and the id only travels with it. A mod may
-  /// give an id to a body it spawned itself, as the bundled `freeroam` does;
-  /// map content never takes one. An id is names joined by `/` or `:`, each
-  /// spelled as a declared name is; any other id is refused.
-  set-id: async func(entity: borrow<handle>, id: string) -> result<_, error>;
+  /// The full `id` that the owner gave the entity, in the form `<mod>/entity/<id>`. No
+  /// value when the owner gave it no `id`. Each mod can read the `id` of each entity.
+  id: async func(entity: entity) -> result<option<string>, error>;
 
-  /// Resolve an id or `/`-prefix to entities, within the caller's own ids.
-  find: func(pattern: string) -> result<list<handle>, error>;
+  /// Up to 256 entities in the sequence of their full `id`, and the full `id` where
+  /// the next page starts.
+  record entity-page { entities: list<entity>, resume: option<string> }
 
-  /// The one entity carrying exactly this id, in the caller's own ids.
-  /// `find` matches a family; this matches one id. Absent means nothing holds
-  /// it, which includes an instance that was never given one.
-  by-id: func(id: string) -> result<option<handle>, error>;
+  /// The entity with the full `id` that is `id`, and each entity below it. The signs
+  /// `/` and `:` are the limits of a name. The page starts at the full `id` in
+  /// `resume`, or at `id` when `resume` is none.
+  find: func(id: string, resume: option<string>) -> result<entity-page, error>;
 
-  /// The controller -> body relation for the participant whose event is being
-  /// handled; what the handle permits is checked at each use.
-  body-of: async func(player: session-id) -> result<handle, error>;
+  /// The one entity of a mod with the full `id` that is `id`. No value when no entity
+  /// has it.
+  by-id: func(id: string) -> result<option<entity>, error>;
+
+
+  /// What an animation does at its end: leave and give way, repeat, or hold
+  /// its last frame until stopped.
+  enum at-end { finish, loop, stay }
+
+  /// Plays one animation on a body, or a list of several blended by its
+  /// forward speed, replacing what the caller already plays there. Each file
+  /// must map onto the body's rig-spec. A list of several is played with
+  /// at-end loop only, and another at-end is refused. A list holds at most 8.
+  /// The play lives only while the body is in none of the states `until`
+  /// names (at most 8, each of a machine the body carries): it is refused
+  /// with already-in-state (code 10, `data` the state) if the body is in one,
+  /// and stopped as `stop-animation` stops it when the body enters one.
+  /// Gives the tick that the play starts on. That tick and the mod that uses
+  /// this function identify the play for `stop-animation`.
+  play-animation: async func(entity: entity, animations: list<animation-id>, at-end: at-end, until: list<state-id>) -> result<u64, error>;
+
+  /// Stops the play that `played-by` started on `start-tick` on a body. The
+  /// play becomes transparent during a short time. The error is `refused` when
+  /// `played-by` is not the mod that uses this function. The error is `gone`
+  /// when the play is not on the body. Thus it is complete, it stopped, or a
+  /// newer play of the mod replaced it. The newer play continues.
+  stop-animation: async func(entity: entity, played-by: source-id, start-tick: u64) -> result<_, error>;
+
+  /// One play of one mod on a body: its animations, the mod that plays them,
+  /// and the tick that the play started on.
+  record played-animation { animations: list<animation-id>, played-by: source-id, start-tick: u64 }
+  /// Each play on a body that is not complete and did not stop, newest first.
+  /// This function only reads, thus each mod can read each body.
+  animations: async func(entity: entity) -> result<list<played-animation>, error>;
+
+  /// Shows a model on a body. It replaces the model that the mod that uses
+  /// this function showed on it. The model must map onto the `rig-spec` of the
+  /// archetype model. The body keeps the walk of the archetype model.
+  show-model: async func(entity: entity, model: model-id) -> result<_, error>;
+
+  /// Removes the show of `model` by `shown-by` from a body. The spawn model
+  /// stays. The error is `refused` when `shown-by` is not the mod that uses
+  /// this function. The error is `gone` when that mod does not show `model` on
+  /// the body. Thus it removed the show, or it showed a different model after
+  /// it, and the newer show stays.
+  withdraw-model: async func(entity: entity, shown-by: source-id, model: model-id) -> result<_, error>;
+
+  /// The model that a body shows at this time: the newest show. If there is no
+  /// show, the spawn model, or the archetype model.
+  current-model: async func(entity: entity) -> result<model-id, error>;
+  /// One mod's live show on a body.
+  record shown-model { model: model-id, shown-by: source-id }
+  /// A body's own model (the live spawn model, else the archetype's) and the
+  /// live shows on it, newest first; the first show is what is seen.
+  record body-models { %own: model-id, shown: list<shown-model> }
+  /// Every model on a body. A read, so any mod may ask about any body.
+  models: async func(entity: entity) -> result<body-models, error>;
+
+  /// Moves the state machine `state` belongs to, carried by an entity, into
+  /// it; answers the state it left, or `state` when it was there already.
+  enter-state: async func(entity: entity, state: state-id) -> result<state-id, error>;
+
+  /// The state a state machine an entity carries is in; none when the entity
+  /// does not carry it, or carries it inside a state its parent machine is
+  /// not in.
+  current-state: async func(entity: entity, state-machine: state-machine-id) -> result<option<state-id>, error>;
 }
 
-/// Read-only spatial queries: the sensing counterpart of contact
-/// events. A hit on a foreign entity reports geometry but no handle.
+/// The states of a machine many entities carry, read with what the ground
+/// step measured of each, and moved in one call. Both realms import it: the
+/// server realm reads and moves any entity's states; the client realm reads
+/// one entity's row and moves only the states the step of the body its player
+/// controls reads, which that client decides.
+interface entity-states {
+  use types.{error, entity, state-machine-id, state-id, component-id, field-id, field-value};
+
+  /// Fields of one component a mod declares, which each row carries.
+  record asked-fields { component: component-id, fields: list<field-id> }
+
+  /// Tells if the last ground step of a body wanted it to travel.
+  enum travel { asked, not-asked }
+
+  /// A body's last touch-down: how far below the point where it left the
+  /// ground it came down, in metres along the step's up; its downward speed in
+  /// metres a second as the step it touched on began; and that step's tick.
+  record landing { drop: f32, speed: f32, tick: u64 }
+
+  /// Whether a body is on the ground or off it as the ground step that last
+  /// moved it ended.
+  variant ground {
+    /// No ground step moves it, or none has since it was spawned or put
+    /// somewhere.
+    unmeasured,
+    on,
+    /// Off it, and metres below the point where it left it along the step's
+    /// up, never below 0. A body spawned or put somewhere leaves from there.
+    off(f32),
+  }
+
+  /// One part of `in-states`, read on `tick`: a column per fact, each aligned
+  /// with `entities`. `entered-tick` is the tick the entity entered its state.
+  /// The unit of the speeds is `m/s`, along the up direction of the ground step
+  /// and along the ground. `landing` is the last time when the body touched the
+  /// ground. An item that no ground step moves has 0, `not-asked`,
+  /// `unmeasured` and none.
+  record state-rows {
+    tick: u64,
+    entities: list<entity>,
+    states: list<state-id>,
+    entered-tick: list<u64>,
+    seconds-in-state: list<f32>,
+    vertical-speed: list<f32>,
+    horizontal-speed: list<f32>,
+    travel: list<travel>,
+    ground: list<ground>,
+    landing: list<option<landing>>,
+    /// The values of the row fields, row after row, in their sequence.
+    values: list<field-value>,
+  }
+
+  /// Every entity carrying `state-machine` and now in one of `states`,
+  /// numbered above `after`, lowest number first, at most 256 a call: a part
+  /// of 256 means more may follow, asked for with its last entity as `after`.
+  /// Any mod may read any machine. An empty list of states, or a state of
+  /// another machine, is refused. Only the host keeps the entities by state:
+  /// on any other peer the client realm is refused with code 1. With `fields`,
+  /// each row carries their values: the entity's own, else the declared ones.
+  /// A component the engine gives is refused: read it with `get-component`.
+  in-states: async func(state-machine: state-machine-id, states: list<state-id>, after: option<entity>, fields: option<asked-fields>) -> result<state-rows, error>;
+
+  /// One entity's row for `state-machine`, read on `tick`, the tick this peer
+  /// steps: `state` is the state it is in. None when the entity does not carry
+  /// the machine, or carries it inside a state its parent machine is not in.
+  /// On a client only the body its player controls is stepped there, so any
+  /// other entity answers the speeds and ground of no step.
+  record row {
+    tick: u64,
+    state: state-id,
+    entered-tick: u64,
+    seconds-in-state: f32,
+    vertical-speed: f32,
+    horizontal-speed: f32,
+    travel: travel,
+    ground: ground,
+    landing: option<landing>,
+    /// The values of the row fields, in their sequence.
+    values: list<field-value>,
+  }
+
+  /// `entity`'s row for `state-machine`, as a row of `in-states` reads it.
+  row-of: async func(entity: entity, state-machine: state-machine-id, fields: option<asked-fields>) -> result<option<row>, error>;
+
+  /// `enter-state` for many entities, a maximum of 256 in one operation. Item
+  /// `i` moves the state machine of `states[i]` on `entities[i]` into that
+  /// state, when the machine is in `decided-from[i]`. Each item gets one result, the
+  /// same as the result of `enter-state`. A machine that is not in its `decided-from`
+  /// state does not move, and gets code 11. Its `data` is the state that it is
+  /// in, or empty when it is in no state. A `decided-from` state of a different machine
+  /// gets an error.
+  ///
+  /// On a body that a player controls, the peer of that player controls each
+  /// machine that its step reads. A move of such a machine from the server
+  /// half gets code 12. The client half moves only those machines, on the body
+  /// that its player controls, and only machines that no key moves. The move
+  /// applies before the step of its next input, and that step sends the new
+  /// state.
+  enter-state-of-each: async func(entities: list<entity>, states: list<state-id>, decided-from: list<state-id>) -> result<list<result<state-id, error>>, error>;
+}
+
+/// The player of this client.
+interface local-player {
+  use session.{player as session-player};
+
+  /// The player of this client. None before the server gives the player to
+  /// this client.
+  player: func() -> option<session-player>;
+}
+
+/// The functions that find items in the world. They do not change the world.
+/// Each function gives the items that it touches, of all mods.
 interface spatial {
-  use types.{vec3, quat, session-id, physics-object};
-  use entity.{handle};
+  use types.{error, vec3, quat, entity, physics-object};
 
   record ray-hit {
-    entity: option<handle>,
+    /// What the ray struck first.
+    object: physics-object,
     position: vec3,
     normal: vec3,
     distance: f32,
   }
 
-  /// The probe an intersection query is asked with. The same four kinds an
-  /// archetype declares in its manifest, so one shape vocabulary serves both.
-  /// Every length is a full extent; a capsule's length is the cylindrical
-  /// segment alone.
+  /// The shape for `intersections`. These are the four types of shape that an
+  /// archetype can have in its manifest. Each length is a full length. The
+  /// length of a `capsule` is the length of its straight part only.
   variant shape {
     %box(vec3),
     sphere(f32),
@@ -351,15 +632,27 @@ interface spatial {
     cylinder(tuple<f32, f32>),
   }
 
-  raycast: async func(origin: vec3, direction: vec3, max-distance: f32) -> option<ray-hit>;
+  /// What a ray or a probe passes through.
+  variant exclude {
+    /// These entities, at most 1024; a longer list is refused (code 2), and an
+    /// empty one passes through nothing. A ray strikes an entity's collision,
+    /// never one of its parts, so a part in the list leaves out nothing: name
+    /// its body.
+    entities(list<entity>),
+    /// Every entity, so a ray strikes the map alone and a probe answers it alone.
+    every-entity,
+  }
 
-  /// Everything in the world the probe touches, placed at `at` and turned by
-  /// `facing`. Intersecting, not containing: a body the probe catches by an
-  /// edge is in the answer. The probe is not in the world and blocks nothing.
-  ///
-  /// Identity only, never a handle: acting on one of the caller's own goes
-  /// through `entity.by-id`, and reach is the ownership rule's to decide.
-  intersections: async func(shape: shape, at: vec3, facing: quat) -> list<physics-object>;
+  /// The first item that `raycast` touches from `origin`, in
+  /// `max-distance`. The line goes through the items in `exclude`. Thus a
+  /// line from the body of the mod does not stop in that body.
+  raycast: async func(origin: vec3, direction: vec3, max-distance: f32, exclude: exclude) -> result<option<ray-hit>, error>;
+
+  /// Each item in the world that the shape touches, with the shape at `at`
+  /// and turned by `rotation`. An item that the shape touches only at an edge
+  /// is in the result. The shape is not in the world, and it does not stop an
+  /// item. The result does not contain the items in `exclude`.
+  intersections: async func(shape: shape, at: vec3, rotation: quat, exclude: exclude) -> result<list<physics-object>, error>;
 }
 
 /// Host-owned, read-only queries over the loaded map.
@@ -373,7 +666,7 @@ interface map-api {
   spawn-points: async func() -> list<spawn-point>;
 }
 
-/// Placement of arriving participants. Only the session's gamemode may command
+/// The position of each new player. Only the session's gamemode may command
 /// it; anyone else is refused with the answer, not in a log.
 ///
 /// Commands rather than a setting: what the session does with placement will
@@ -381,8 +674,8 @@ interface map-api {
 interface spawn {
   use types.{error};
 
-  /// The host places every arrival in a body of its own accord. On unless a
-  /// gamemode turns it off.
+  /// The host puts each new player into a body. This is on at the start, and
+  /// a gamemode can stop it.
   enable-auto: async func() -> result<_, error>;
 
   /// The host stops placing arrivals, leaving them to the gamemode. Nobody
@@ -391,48 +684,43 @@ interface spawn {
 }
 
 interface server-api {
-  use types.{error, session-id, signal-id, request-id, source-id, vec3, context, physics-object};
+  use types.{error, entity, signal-id, request-id, source-id, vec3, context, physics-object};
   use player.{player};
-  use entity.{handle as entity-handle};
 
   /// The one export that is not an event: nothing has happened yet, so there
   /// is no context to take.
   init: async func();
 
-  /// A node handoff resumes a mod instead of re-initing it. The migrated
-  /// case carries an opaque blob a real meshing design fills later: the case
-  /// is frozen, the contents are free. Leaving carries no such case: a handoff
-  /// is not a departure, and the participant is still playing elsewhere.
+  /// How a player came into this server. `fresh`: the player came into the
+  /// session. `migrated`: the player came from a different server of the session.
+  /// Its data is for a subsequent function of the engine. No hook gives `migrated`
+  /// at this time.
   variant arrival { fresh, migrated(list<u8>) }
   variant leave-reason { quit, kicked, timeout }
 
   on-join: async func(ctx: context, player: borrow<player>, arrival: arrival);
   on-leave: async func(ctx: context, player: borrow<player>, reason: leave-reason);
 
-  /// Fixed-rate server tick; the tick number is `ctx.raised-at`. A slow
-  /// handler is skipped until it finishes, never stalling the simulation.
+  /// The server tick, at a constant rate. `ctx.raised-at` is the number
+  /// of the tick. While a hook is slow, the host does not start it again, and
+  /// the world does not wait for it.
   on-tick: async func(ctx: context, dt: f32);
 
-  /// The handle reaches the entity without a round-trip; the id keeps
-  /// prefix family-scan ("pair/3/a" parses). The handle is always present:
-  /// an instance that died between raise and dispatch still arrives
-  /// with one, and its verbs are what refuse. The id is "" when this mod
-  /// never gave the instance one.
-  record target-ref { entity: option<borrow<entity-handle>>, id: string }
-
-  /// A participant used one of this mod's interactable archetypes. While the
-  /// handler runs, that participant's body is in this mod's reach.
-  on-interact: async func(ctx: context, player: borrow<player>, target: target-ref, hit-point: vec3, distance: f32);
+  /// A player used `target`, an entity of an archetype of this mod that
+  /// players can use. If the entity is not in the world before the hook starts,
+  /// a function that uses it gets error code 8. While the hook operates, this
+  /// mod can change the body of that player.
+  on-interact: async func(ctx: context, player: borrow<player>, target: entity, hit-point: vec3, distance: f32);
 
   /// Only the edges cross the boundary, never per-frame contact data.
   enum contact-edge { started, ended }
 
   /// Physical touch on one of this mod's contact archetypes,
   /// routed to the declaring mod whoever spawned the instance.
-  on-contact: async func(ctx: context, target: target-ref, other: physics-object, point: vec3, edge: contact-edge);
+  on-contact: async func(ctx: context, target: entity, other: physics-object, point: vec3, edge: contact-edge);
 
   /// `request` is one this mod declared; routing already established whose it
-  /// is. `player` is the one whose client half asked, lent for this call.
+  /// is. `player` is the player of the client half that sent the request.
   /// The payload is capped, the refusal carries the cap; the answer is not
   /// size-bound.
   on-request: async func(ctx: context, player: borrow<player>, request: request-id, payload: list<u8>) -> result<list<u8>, error>;
@@ -443,15 +731,20 @@ interface server-api {
   /// integer.
   on-signal: async func(ctx: context, signal: signal-id, source: source-id, payload: list<u8>);
 
-  /// Verdict of a structural hook. `amend` is present-but-reserved: the
-  /// value-carrying case is the one shape that cannot be added later.
+  /// `previous` and `current` are what the participant controls before and
+  /// after the change; who made it is `cause-of` on the context's event.
+  on-control-changed: async func(ctx: context, player: borrow<player>, previous: option<entity>, current: option<entity>);
+
+  /// The `verdict` of a structural hook. The value of `mutate` is for a
+  /// subsequent function. A value cannot go into a `variant` at a subsequent
+  /// time, thus `mutate` has its value at this time.
   variant verdict { allow, deny, mutate(list<u8>) }
 
   /// The structural hook set, declared at once and unfired until
   /// its mechanism lands; an unfired export costs one empty function. Their
   /// real parameters are that record's design and its own break.
-  on-body-created: async func(ctx: context) -> verdict;
-  on-body-destroyed: async func(ctx: context) -> verdict;
+  on-body-spawned: async func(ctx: context) -> verdict;
+  on-body-despawned: async func(ctx: context) -> verdict;
   on-entity-spawned: async func(ctx: context) -> verdict;
   on-entity-despawned: async func(ctx: context) -> verdict;
   on-component-changed: async func(ctx: context) -> verdict;
@@ -459,8 +752,8 @@ interface server-api {
   on-map-unloaded: async func(ctx: context) -> verdict;
   on-session-started: async func(ctx: context) -> verdict;
   on-session-ended: async func(ctx: context) -> verdict;
-  on-possession-changed: async func(ctx: context) -> verdict;
-  /// Load-bearing: per-profile mod state re-keys on a hot-swap.
+  /// Necessary: the state of a mod for each `profile-id` changes its key when
+  /// the `profile-id` of the player changes.
   on-profile-swapped: async func(ctx: context) -> verdict;
   /// The deferrable gate: the host holds its own default spawn.
   body-spawn-requested: async func(ctx: context) -> verdict;
@@ -476,21 +769,37 @@ interface client-api {
   /// The source is host-stamped, unforgeable, and compares as one integer.
   on-signal: async func(ctx: context, signal: signal-id, source: source-id, payload: list<u8>);
 
-  enum input-edge { pressed, released }
-  /// `hook` names a declared hook — engine-invoked or author-defined, one
-  /// concept either way. The edge's own tick is `ctx.raised-at`: an edge
-  /// happens on the tick it happens on.
+  /// Each push of a key has one end. It is `released` when the player releases
+  /// the key. It is `interrupted` when the host stops it, for example when a menu
+  /// opens.
+  enum input-edge { pressed, released, interrupted }
+  /// `hook` is a declared hook of the engine or of the author. The two are one
+  /// item. `ctx.raised-at` is the tick of the edge.
   on-input: async func(ctx: context, hook: hook-id, edge: input-edge);
 }
 
+// The `.wasm` file of a half has the section `ironlark-hooks`. The engine reads it when it loads
+// the half. It does not load a half with no section. It starts a hook only when the section gives
+// its name, and it always starts `init`.
+//
+// A name is the export name with `_` for each `-`. A `server-mod` half gives some of `init`,
+// `on_join`, `on_leave`, `on_tick`, `on_interact`, `on_contact` and `on_control_changed`. A
+// `client-mod` half gives some of `init` and `on_tick`. The manifest gives the input hooks.
+//
+// The section starts with the form number `1` in one byte. Then 2 bytes give the quantity of
+// names, with the low byte first. Each name has one byte with its length, then its UTF-8 text.
+// More parts of this form can follow.
 world server-mod {
   import log;
   import resolve;
+  import content;
   import event;
   import player;
   import session;
   import audio;
+  import entity-reads;
   import entity;
+  import entity-states;
   import spawn;
   import map-api;
   import signal;
@@ -502,8 +811,12 @@ world server-mod {
 world client-mod {
   import log;
   import resolve;
+  import content;
   import event;
   import session;
+  import entity-reads;
+  import entity-states;
+  import local-player;
   import audio;
   import ui;
   import signal;

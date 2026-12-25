@@ -1,0 +1,5 @@
+# refused: `keys`
+[mod]
+version = "0.1.0"
+[declares.client]
+input-hooks = [ { id = "raise-shield", keys = ["key:f"] } ]

@@ -16,12 +16,12 @@
 /// use ironlark::server::prelude::*;
 /// use ironlark::testing::{FakePlayer, block_on, context};
 ///
-/// // Nothing declared is in play, so this handler needs no declaration.
+/// // This hook uses no declared item. Thus no declaration is necessary.
 /// async fn greeting(_ctx: Context, player: Player) -> String {
 ///     format!("welcome, {player}")
 /// }
 ///
-/// let player = FakePlayer::new(SessionId::new(4)).into_player();
+/// let player = FakePlayer::new(SessionId::new(4), "Ada").into_player();
 /// let said = block_on(greeting(context(Tick::new(1), Tick::new(1)), player));
 ///
 /// assert_eq!(said, "welcome, player#4");

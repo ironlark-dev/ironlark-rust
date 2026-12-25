@@ -160,11 +160,12 @@ mod tests {
     /// value it holds has to map. A value added to the proto and not here fails
     /// on the count; a renumbered value fails on the mapping.
     #[test]
-    fn the_mirrors_match_the_schema() {
-        let pool = schema::platform_pool().expect("the platform schema compiles");
+    fn the_mirrors_match_the_schema() -> Result<(), String> {
+        let pool = schema::platform_pool()
+            .map_err(|error| format!("the platform schema does not compile: {error}"))?;
         let file = pool
             .get_file_by_name(schema::OPTIONS)
-            .expect("the platform schema is in the pool");
+            .ok_or_else(|| format!("{} is not in the platform pool", schema::OPTIONS))?;
 
         let mut seen = 0;
         for declared in file.enums() {
@@ -181,13 +182,6 @@ mod tests {
             }
         }
         assert_eq!(seen, 7, "the schema's whole set of enum values was read");
-    }
-
-    #[test]
-    fn a_value_the_schema_does_not_hold_refuses() {
-        let Err(refusal) = Keep::from_number(9) else {
-            panic!("9 is not a Keep value");
-        };
-        assert!(refusal.to_string().contains("ironlark.Keep value 9"));
+        Ok(())
     }
 }

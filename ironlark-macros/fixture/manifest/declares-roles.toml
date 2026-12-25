@@ -1,0 +1,5 @@
+# refused: roles sits under [declares]
+[mod]
+version = "0.1.0"
+[declares]
+roles = ["gamemode"]

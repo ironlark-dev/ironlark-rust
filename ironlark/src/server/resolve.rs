@@ -1,84 +1,74 @@
-//! The server realm's name-to-id crossing: whatever a server mod has to
-//! name as text, it turns into a session id here before using it.
+//! The functions that give the session `id` of a name, for the server half.
 //!
-//! Names are strings in a manifest and numbers on the wire. An id is
-//! numbered per session and dies with it, so it is never a save key and
-//! never rides inside a payload. Resolve once, in
-//! [`init`](super::ServerMod::init) or on first use, and keep the answer in
-//! a [`State`](crate::State) cell. A resolve is a call into the host, while
-//! an id is `Copy` and comparing two costs nothing, so a resolve inside a
-//! per-tick loop pays the crossing every tick for nothing.
+//! An `id` is correct only in its session. Do not keep it after the session,
+//! and do not put it in a message. Get the `id` one time, in
+//! [`init`](crate::server::hooks) or at the first use, and keep it in
+//! a [`State`](crate::State) cell. Each resolve is one operation in the host.
+//! An `id` is `Copy`, and a comparison of two `id` values costs nothing. Thus
+//! do not resolve a name in each tick.
 //!
 //! # The whole shape, once
 //!
-//! A door mod dimming a world row no typed helper covers. It resolves the
-//! row and the path inside it while it loads, keeps both, and writes with
-//! ids from then on.
+//! A mod writes a field of a component that a different mod declares. It finds the numbers
+//! of the component and of the field at the start, keeps them, and writes with the numbers after
+//! that.
 //!
 //! ```
-//! // The prelude mints ServerMod, Context, Player, Target, Entity, Field,
-//! // Value, Vec3, ComponentId, FieldId and the resolve module.
+//! // This line imports `Context`, `Player`, `Entity`, `Vec3`, `ComponentId`,
+//! // `FieldId` and `resolve`.
 //! use ironlark::server::prelude::*;
 //!
-//! // Resolved once, kept for the session. Both ids are Copy.
+//! // The mod finds them one time and keeps them for the session. The two `id` types are `Copy`.
 //! ironlark::state! {
 //!     static LIGHT: Option<(ComponentId, FieldId)> = None;
 //! }
 //!
-//! struct Doorman;
+//! ironlark::server::hooks!(init, on_interact);
 //!
-//! impl ServerMod for Doorman {
-//!     async fn init() {
-//!         // `material` is a row the host publishes; `emissive` is a path
-//!         // inside it. A path is numbered under its own component, so the
-//!         // two are resolved and kept together.
-//!         let row = match resolve::component("material") {
-//!             Ok(row) => row,
-//!             Err(e) => {
-//!                 log::error!("this session publishes no material row: {e}");
-//!                 return;
-//!             }
-//!         };
-//!         match resolve::field(row, "emissive") {
-//!             Ok(path) => LIGHT.set(Some((row, path))),
-//!             Err(e) => log::error!("no emissive path under material: {e}"),
+//! async fn init() {
+//!     // The mod `acme:lamps` declares the component `bulb` with the field `glow`. The
+//!     // number of a field is correct only in its component. Thus the mod finds the two
+//!     // numbers and keeps them together.
+//!     let bulb = match resolve::component("acme:lamps/component/bulb") {
+//!         Ok(bulb) => bulb,
+//!         Err(e) => {
+//!             log::error!("this session has no bulb component: {e}");
+//!             return;
 //!         }
+//!     };
+//!     match resolve::field(bulb, "glow") {
+//!         Ok(glow) => LIGHT.set(Some((bulb, glow))),
+//!         Err(e) => log::error!("the bulb component has no glow field: {e}"),
 //!     }
+//! }
 //!
-//!     async fn on_interact(
-//!         _ctx: Context,
-//!         _player: Player,
-//!         target: Target,
-//!         _hit_point: Vec3,
-//!         _distance: f32,
-//!     ) {
-//!         // No resolve on this path: the ids were settled in `init`.
-//!         let Some((row, path)) = LIGHT.get() else {
-//!             return;
-//!         };
-//!         // `Target::entity` is an option the contract's shape gives it.
-//!         let Some(door) = target.entity else {
-//!             return;
-//!         };
-//!         let dim = Field { field: path, value: Value::Number(0.1) };
-//!         if let Err(e) = door.set_component(row, [dim]).await {
-//!             log::warn!("the door did not dim: {e}");
-//!         }
+//! async fn on_interact(
+//!     _ctx: Context,
+//!     _player: Player,
+//!     target: Entity,
+//!     _hit_point: Vec3,
+//!     _distance: f32,
+//! ) {
+//!     // No look-up here. The mod found the `id` values in `init`.
+//!     let Some((bulb, glow)) = LIGHT.get() else {
+//!         return;
+//!     };
+//!     if let Err(e) = target.set_component_by_id(bulb).field(glow, 0.1).await {
+//!         log::warn!("the door did not dim: {e}");
 //!     }
 //! }
 //! ```
 //!
 //! # What comes through here, and what does not
 //!
-//! Most names never come through here. A signal and a request are reached
-//! as the payload types the mod's own schema generated, and every verb on
-//! one — the raises, [`request`](crate::client::request),
+//! Most names do not come through here. A signal and a request are the
+//! message types of the schema of the mod. Each verb on them gets the id of
+//! the declared name. These verbs are `send`, `send_to`,
 //! [`observe`](crate::protocol::SignalSpec::observe) and
-//! [`respond`](crate::protocol::RequestSpec::respond) — resolves the
-//! declared name itself.
+//! [`respond`](crate::protocol::RequestSpec::respond).
 //!
 //! [`component`] and [`field`] name a world row and a path inside it. The
-//! typed helpers on [`Entity`](super::Entity) resolve the rows they cover
+//! typed helpers on [`Entity`](crate::Entity) resolve the rows they cover
 //! internally, so resolve by hand for a row those helpers do not cover.
 //!
 //! [`source`] names an enabled mod, and its answer is compared rather than
@@ -91,5 +81,20 @@
 //! directly. What has no item to be is another mod's sound, which this
 //! manifest does not list, and a name settled at run time. That is what
 //! this call is for.
+//!
+//! [`model`], [`animation`] and [`archetype`] are the same: a mod's own
+//! models, their animations and its archetypes are minted items that
+//! [`Entity::show_model`](crate::Entity::show_model),
+//! [`Entity::play_animation`](crate::Entity::play_animation) and
+//! [`Entity::spawn`](crate::Entity::spawn) take directly, and these three
+//! reach another mod's.
+//!
+//! [`state_machine`] and [`state`] are the same for state machines. A mod's
+//! own machines are minted enums that
+//! [`Entity::enter_state`](crate::Entity::enter_state) and
+//! [`Entity::current_state`](crate::Entity::current_state) take and answer
+//! directly, and these two reach another mod's.
 
-pub use crate::shared::resolve::{component, field, sound, source};
+pub use crate::shared::resolve::{
+    animation, archetype, component, field, model, sound, source, state, state_machine,
+};

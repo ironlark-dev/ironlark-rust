@@ -1,0 +1,5 @@
+# refused: only a client half can be reached by
+[mod]
+version = "0.1.0"
+[declares.server]
+input-hooks = [ { id = "raise-shield" } ]

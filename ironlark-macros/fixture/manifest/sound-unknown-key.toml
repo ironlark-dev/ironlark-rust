@@ -1,0 +1,7 @@
+# refused: `volume`
+[mod]
+version = "0.1.0"
+[[declares.sound]]
+id = "press"
+file.path = "press.wav"
+volume = 0.5

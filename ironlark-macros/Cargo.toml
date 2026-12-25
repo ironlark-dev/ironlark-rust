@@ -21,3 +21,4 @@ protox = { workspace = true }
 # format off: prettyplease would lay out source this crate reparses anyway
 prost-build = { workspace = true }
 heck = "0.5"
+unicode-width = "0.1"

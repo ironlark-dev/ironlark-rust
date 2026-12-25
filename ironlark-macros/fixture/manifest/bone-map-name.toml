@@ -1,0 +1,10 @@
+# refused: a bone map is named 'Door_Export'; a declared id is
+[mod]
+version = "0.1.0"
+[[declares.rig-spec]]
+id = "hinge"
+file.path = "hinge.glb"
+
+[[declares.bone-map]]
+id = "Door_Export"
+rig-spec = "hinge"

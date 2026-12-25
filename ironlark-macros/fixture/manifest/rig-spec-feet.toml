@@ -1,0 +1,7 @@
+# refused: write bones-touching-ground, the first written starting each step
+[mod]
+version = "0.1.0"
+[[declares.rig-spec]]
+id = "humanoid"
+file.path = "humanoid.glb"
+feet = ["leftFoot"]

@@ -1,0 +1,9 @@
+# refused: write gravity-factor = 0.5
+[mod]
+version = "0.1.0"
+[[declares.model]]
+id = "patrol-boat"
+file.path = "patrol-boat.glb"
+springs = [
+  { chains = ["Antenna_1"], stiffness = 160.0, damping = 3.0, gravity-scale = 0.5 },
+]

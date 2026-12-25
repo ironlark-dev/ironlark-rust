@@ -20,7 +20,7 @@
 //! the rest of the session.
 //!
 //! It refuses by name. A name no enabled mod declares is
-//! [`UnresolvedName`](crate::ErrorKind::UnresolvedName) here, at the resolve,
+//! [`NotDeclared`](crate::ErrorKind::NotDeclared) here, at the resolve,
 //! rather than a sound that plays as silence later.
 //!
 //! # The whole shape, once
@@ -28,18 +28,16 @@
 //! A client half playing a sound another mod ships, on this machine alone.
 //!
 //! ```
-//! // The prelude mints ClientMod, SoundId, SoundBus, the audio and
-//! // resolve modules.
+//! // This line imports `SoundId`, `SoundBus`, `audio` and `resolve`.
 //! use ironlark::client::prelude::*;
 //!
-//! // Resolved on first use, kept for the session.
+//! // The mod finds the `id` at the first use and keeps it for the session.
 //! ironlark::state! {
 //!     static ALARM: Option<SoundId> = None;
 //! }
 //!
-//! // The name is another mod's, spelled in full: its author, its mod, the
-//! // kind, and the name that mod declared under `sounds` in its own
-//! // mod.toml.
+//! // The full name of a sound of a different mod. It has the author, the mod, the
+//! // type, and the name from `sounds` in the `mod.toml` of that mod.
 //! async fn warn_this_machine() {
 //!     let id = match ALARM.get() {
 //!         Some(id) => id,

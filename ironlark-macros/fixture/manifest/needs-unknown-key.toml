@@ -1,0 +1,7 @@
+# refused: `id`
+[mod]
+version = "0.1.0"
+[[needs]]
+mod = "ironlark:std"
+version = "^0.1"
+id = "std"

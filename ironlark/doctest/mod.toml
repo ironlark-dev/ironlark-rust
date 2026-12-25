@@ -1,21 +1,88 @@
 # The manifest every documentation example declares against, so a page's
 # declaration is compiled rather than pasted. It is the door mod the examples
-# describe; communication is in doctest/protocol.proto beside it.
+# describe, with the mannequin a gamemode puts each arrival in; communication
+# is in doctest/protocol.proto beside it.
 
 [mod]
 version = "0.1.0"
 
-[declares]
-sounds = ["slam"]
+[[declares.sound]]
+id = "slam"
+file.path = "slam.wav"
+
+[[declares.sound]]
+id = "creak"
+file.path = "creak.wav"
+
+[[declares.model]]
+id = "door"
+file.path = "door.glb"
+
+[[declares.animation]]
+id = "swing"
+file.path = "door.glb"
+file.animation = "Swing"
+
+[[declares.model]]
+id = "door-broken"
+file.path = "door-broken.glb"
+
+[[declares.model]]
+id = "crane"
+file.path = "crane.glb"
+
+[[declares.animation]]
+id = "lift"
+file.path = "crane.glb"
+file.animation = "Lift"
+
+[[declares.model]]
+id = "mannequin"
+file.path = "mannequin.glb"
+
+[[declares.model]]
+id = "mannequin-red"
+file.path = "mannequin-red.glb"
+
+[[declares.animation]]
+id = "idle"
+file.path = "mannequin.glb"
+file.animation = "idle"
+
+[[declares.animation]]
+id = "walking"
+file.path = "mannequin.glb"
+file.animation = "walking"
+velocity-forward = 1.15
+
+[[declares.animation]]
+id = "running"
+file.path = "mannequin.glb"
+file.animation = "running"
+velocity-forward = 4.75
 
 [[declares.archetype]]
 id = "door"
-scene = "door.glb"
+model = "door"
 
-[declares.server]
-hooks = ["on_tick"]
+[[declares.archetype]]
+id = "mannequin"
+model = "mannequin"
+shape.kind = "capsule"
+shape.radius = 0.3
+shape.height = 1.8
+start-values = [
+  { component = "fall", field = "drop-height", value = 2.0 },
+]
+
+[[declares.component]]
+id = "fall"
+fields = [
+  { id = "drop-height", value = 1.5 },
+  { id = "roll-height", value = 6.0 },
+]
 
 [declares.client]
-hooks = [
-    { name = "use_door", default-bindings = ["key:f5", "pad:north"] },
+input-hooks = [
+  { id = "use-door", default-bindings = ["key:f5", "pad:north"] },
 ]

@@ -1,34 +1,99 @@
-//! Who is connected, and what the server says about one of them.
+//! The players in the session, as the server half reads them.
 //!
-//! [`participants`] lists everyone connected right now, as a snapshot:
-//! someone may arrive or leave before the caller acts on the answer.
-//! [`name_of`] answers the one fact a mod almost always wants, and
-//! [`get_all`] every fact the server resolved about a participant, as
-//! named string values.
-//!
-//! A name is NOT an identity. Two participants may share one and it can
-//! change, so address anyone by [`SessionId`](crate::SessionId) and show
-//! the name only where a human reads it. Labelling a body over its owner's
-//! head, and saying who opened a door, are what it is for.
-//!
-//! Each call crosses into the host and allocates, so read on the change
-//! and keep the answer. A per-tick read of the whole table is the shape to
-//! avoid.
+//! Each function is one operation in the host. A [`Player`] keeps its name
+//! and its account, thus a read of a field is not an operation in the host.
 //!
 //! ```
-//! // The prelude mints ServerMod, Context, Player and the session module.
 //! use ironlark::server::prelude::*;
 //!
-//! struct Greeter;
-//!
-//! impl ServerMod for Greeter {
-//!     async fn on_join(_ctx: Context, player: Player) {
-//!         // The one fact, asked for directly. Read it on the change.
-//!         if let Some(name) = session::name_of(player.session()).await {
-//!             log::info!("{} is called {name}", player.session());
-//!         }
-//!     }
+//! // The name of each player in the session. `session` comes from the
+//! // `prelude` import above.
+//! async fn names() -> Result<Vec<String>> {
+//!     Ok(session::players().await?.into_iter().map(|player| player.name).collect())
 //! }
 //! ```
 
-pub use crate::shared::session::{get_all, name_of, participants};
+use super::Player;
+use crate::error::Result;
+use crate::ids::{SessionId, UserId};
+
+/// Each player who is in the session at this time, in the sequence of the
+/// session numbers.
+///
+/// One operation in the host gives the full list. A player can come or go
+/// after the mod gets the list. A mod that starts in a session with players
+/// uses this function, because it did not get their
+/// [`on_join`](crate::server::hooks).
+///
+/// ```
+/// use ironlark::server::prelude::*;
+///
+/// // `SessionId` and `session` come from the `prelude` import above.
+/// ironlark::state! {
+///     static TEAM: Vec<SessionId> = Vec::new();
+/// }
+///
+/// ironlark::server::hooks!(init);
+///
+/// async fn init() {
+///     // The mod starts in a session that has players. It puts each one in the team.
+///     match session::players().await {
+///         Ok(players) => TEAM.set(players.iter().map(|player| player.session_id).collect()),
+///         Err(e) => log::warn!("the players are not available: {e}"),
+///     }
+/// }
+/// ```
+///
+/// # Errors
+///
+/// [`Other`](crate::ErrorKind::Other) when the host cannot read the session.
+pub async fn players() -> Result<Vec<Player>> {
+    crate::host::session::players(Player::new).await
+}
+
+/// The player with the number `session_id`.
+///
+/// A message and a [`State`](crate::State) value keep a [`SessionId`]. This
+/// function gives the `Player` again. It is one operation in the host.
+///
+/// ```
+/// use ironlark::server::prelude::*;
+///
+/// // A race keeps the number of the player who is first. `SessionId` and
+/// // `session` come from the `prelude` import above.
+/// async fn name_of_the_winner(first: SessionId) -> Result<String> {
+///     Ok(session::player_by_session_id(first).await?.name)
+/// }
+/// ```
+///
+/// # Errors
+///
+/// - [`Gone`](crate::ErrorKind::Gone) when no player in the session has the
+///   number `session_id`, for example after the player went out.
+/// - [`Other`](crate::ErrorKind::Other) when the host cannot read the session.
+pub async fn player_by_session_id(session_id: SessionId) -> Result<Player> {
+    crate::host::session::player_by_session_id(session_id, Player::new).await
+}
+
+/// The player who has the account `user_id`, or `None` when no player in the
+/// session has that account.
+///
+/// A player with no account is not found with this function. It is one
+/// operation in the host.
+///
+/// ```
+/// use ironlark::server::prelude::*;
+///
+/// // A mod keeps the accounts of the friends of a player. `UserId` and `session`
+/// // come from the `prelude` import above.
+/// async fn is_in_the_session(friend: UserId) -> Result<bool> {
+///     Ok(session::player_by_user_id(friend).await?.is_some())
+/// }
+/// ```
+///
+/// # Errors
+///
+/// [`Other`](crate::ErrorKind::Other) when the host cannot read the session.
+pub async fn player_by_user_id(user_id: UserId) -> Result<Option<Player>> {
+    super::player::player_by_user_id(user_id).await
+}

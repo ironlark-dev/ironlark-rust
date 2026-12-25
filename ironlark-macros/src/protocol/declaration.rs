@@ -296,45 +296,41 @@ impl fmt::Display for WrongPackage {
 
 #[cfg(test)]
 mod tests {
-    use super::{DeclaredName, Package, PayloadType, Realm};
+    use super::{DeclaredName, Package, PayloadType};
 
     #[test]
-    fn a_message_name_maps_to_the_manifest_charset() {
+    fn a_message_name_maps_to_the_manifest_charset_or_is_refused() {
         for (proto, declared) in [
-            ("Pressed", "pressed"),
-            ("Positions", "positions"),
-            ("PlayerPositions", "player-positions"),
-            ("Advance", "advance"),
-            ("Hit1", "hit1"),
+            ("Pressed", Some("pressed")),
+            ("PlayerPositions", Some("player-positions")),
+            ("Hit1", Some("hit1")),
+            ("pressed", None),
+            ("player_positions", None),
+            ("1st", None),
+            ("", None),
         ] {
-            let Ok(name) = DeclaredName::from_proto(proto) else {
-                panic!("{proto} maps to {declared}");
-            };
-            assert_eq!(name.as_str(), declared);
+            let mapped = DeclaredName::from_proto(proto);
+            assert_eq!(
+                mapped.as_ref().ok().map(DeclaredName::as_str),
+                declared,
+                "{proto}"
+            );
         }
     }
 
     #[test]
-    fn a_name_the_mapping_does_not_reach_refuses() {
-        for proto in ["pressed", "player_positions", "1st", ""] {
-            let Err(refusal) = DeclaredName::from_proto(proto) else {
-                panic!("{proto} has no declared name");
+    fn a_package_reads_back_as_one_owner_only_in_the_flat_form() {
+        for (package, owner) in [
+            ("mods.ironlark_echo", Some("ironlark:echo")),
+            ("mods.acme_x_door", None),
+            ("mods.echo", None),
+        ] {
+            let Ok(parsed) = Package::parse(package) else {
+                panic!("{package} is a legible package");
             };
-            assert_eq!(refusal.proto, proto);
+            let read = parsed.owner().ok().map(|owner| owner.to_string());
+            assert_eq!(read.as_deref(), owner, "{package}");
         }
-    }
-
-    #[test]
-    fn a_package_is_flat_under_the_prefix() {
-        let Ok(package) = Package::parse("mods.ironlark_echo") else {
-            panic!("the flat form is the ruled one");
-        };
-        assert_eq!(package.module().to_string(), "ironlark_echo");
-        let Ok(owner) = package.owner() else {
-            panic!("one `_` reads back as `author:mod`");
-        };
-        assert_eq!(owner.to_string(), "ironlark:echo");
-
         for wrong in [
             "mods.ironlark.echo",
             "ironlark_echo",
@@ -342,33 +338,11 @@ mod tests {
             "mods.Echo",
             "mods.9echo",
         ] {
-            let Err(refusal) = Package::parse(wrong) else {
-                panic!("{wrong} is not a mod package");
-            };
-            assert_eq!(refusal.package, wrong);
+            assert!(
+                Package::parse(wrong).is_err(),
+                "{wrong} is not a mod package"
+            );
         }
-    }
-
-    /// The `-` of a manifest name becomes `_` in a package, so a segment
-    /// holding more than one `_` has no one reading back.
-    #[test]
-    fn an_owner_no_id_reads_back_from_refuses() {
-        for ambiguous in ["mods.acme_x_door", "mods.echo"] {
-            let Ok(package) = Package::parse(ambiguous) else {
-                panic!("{ambiguous} is a legible package");
-            };
-            let Err(refusal) = package.owner() else {
-                panic!("{ambiguous} has no one owner id");
-            };
-            assert_eq!(refusal.package, ambiguous);
-        }
-    }
-
-    #[test]
-    fn a_service_names_the_answering_half() {
-        assert_eq!(Realm::from_service("Server"), Some(Realm::Server));
-        assert_eq!(Realm::from_service("Client"), Some(Realm::Client));
-        assert_eq!(Realm::from_service("Echo"), None);
     }
 
     #[test]

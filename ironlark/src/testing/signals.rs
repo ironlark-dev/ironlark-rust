@@ -14,11 +14,10 @@ thread_local! {
 /// One raise the code under test made: which signal, who hears it, whether it
 /// was narrowed, and what it carried.
 ///
-/// [`signal`](crate::server::signal) and
-/// [`signal_to`](crate::server::signal_to) both land here, because they are one
-/// announcement differing by exactly one thing: whether it was narrowed to one
-/// participant's machine. That difference is [`to`](RaisedSignal::to), so a
-/// test that cares reads the field and a test that does not ignores it.
+/// [`SendSignal::send`](crate::server::SendSignal::send) and
+/// [`SendSignalTo::send_to`](crate::server::SendSignalTo::send_to) make this
+/// record. The one difference is the player that `send_to` sends to, in
+/// [`to`](RaisedSignal::to).
 ///
 /// [`take_signals`] drains these, in the order they were raised. Nothing was
 /// delivered: a session would have carried each one to its subscribers, and here
@@ -34,16 +33,16 @@ thread_local! {
 /// use ironlark::server::prelude::*;
 /// use ironlark::prost::Message;
 /// use ironlark::testing::take_signals;
-/// # mod protocol { ironlark::protocol!("doctest/protocol.proto"); }
-/// // The hidden line is `ironlark::protocol!("../protocol.proto")` as a mod
-/// // writes it. `Latch` declares `option (ironlark.signal) = CLIENTS`, so the
-/// // narrowed verb accepts it. `signal`, `signal_to` and `SessionId` are the
-/// // server prelude's; `Message` is what gives a generated type `decode`.
+/// # mod protocol { ironlark::declares!("doctest/mod.toml"); }
+/// // The line that the page does not show is `mod protocol { ironlark::declares!(); }`,
+/// // as a mod writes it. `Latch` declares `option (ironlark.signal) = CLIENTS`.
+/// // Thus `send_to` accepts it. `SendSignal`, `SendSignalTo` and `SessionId` come from
+/// // the server `prelude`. `Message` gives `decode` to a type that the SDK made.
 /// fn tell_the_joiner_then_everyone(joiner: SessionId) {
-///     if let Err(e) = signal_to(joiner, &protocol::Latch { open: false }) {
+///     if let Err(e) = (protocol::Latch { open: false }).send_to(joiner) {
 ///         log::warn!("the joiner was not told the door state: {e}");
 ///     }
-///     if let Err(e) = signal(&protocol::Latch { open: true }) {
+///     if let Err(e) = (protocol::Latch { open: true }).send() {
 ///         log::warn!("no screen was told the door moved: {e}");
 ///     }
 /// }
@@ -51,16 +50,16 @@ thread_local! {
 /// tell_the_joiner_then_everyone(SessionId::new(11));
 ///
 /// let raised = take_signals();
-/// // The count first: a drain read straight into a loop passes when empty.
+/// // Examine the count first. A loop on an empty list does no checks, and the test does not find an error.
 /// assert_eq!(raised.len(), 2);
 ///
-/// // The declared name, as the schema's `message Latch` spells it.
+/// // The declared name, as `message Latch` in the schema writes it.
 /// assert_eq!(raised[0].name, "latch");
-/// // The narrowing is one field. Some(who) is the narrowed raise.
+/// // One field tells the players. `Some(who)` is a signal to one player.
 /// assert_eq!(raised[0].to, Some(SessionId::new(11)));
 /// assert_eq!(raised[1].to, None);
 ///
-/// // What the mod actually put in it, rather than that it raised at all.
+/// // Examine the data that the mod put in the signal, and not only that it sent one.
 /// let Ok(shut) = protocol::Latch::decode(&raised[0].payload[..]) else {
 ///     panic!("a recorded payload is what the raise encoded");
 /// };
@@ -105,9 +104,10 @@ pub(crate) fn signal<S: SignalSpec>(to: Option<SessionId>, payload: &[u8]) -> Re
 
 /// Drains the raises the code under test made.
 ///
-/// Every [`signal`](crate::server::signal) and
-/// [`signal_to`](crate::server::signal_to) since the last drain, in the order
-/// they were raised, as [`RaisedSignal`] rows. The buffer is emptied, so a
+/// Each signal that the code sent with
+/// [`SendSignal::send`](crate::server::SendSignal::send) or
+/// [`SendSignalTo::send_to`](crate::server::SendSignalTo::send_to) after the
+/// last drain, in their sequence, as [`RaisedSignal`] rows. The buffer is emptied, so a
 /// second call answers with what has happened since.
 ///
 /// Assert on [`name`](RaisedSignal::name) and [`to`](RaisedSignal::to) here,
@@ -117,11 +117,11 @@ pub(crate) fn signal<S: SignalSpec>(to: Option<SessionId>, payload: &[u8]) -> Re
 /// ```
 /// use ironlark::server::prelude::*;
 /// use ironlark::testing::take_signals;
-/// # mod protocol { ironlark::protocol!("doctest/protocol.proto"); }
-/// // The narrowed raise: one participant's machine hears it, the others do
-/// // not. Both raise verbs are synchronous, so nothing here is awaited.
+/// # mod protocol { ironlark::declares!("doctest/mod.toml"); }
+/// // A signal to one player: the client of that player gets it, and the other
+/// // players do not. A send of a signal does not wait. Thus there is no `.await` here.
 /// fn tell_one(who: SessionId) {
-///     if let Err(e) = signal_to(who, &protocol::Latch { open: false }) {
+///     if let Err(e) = (protocol::Latch { open: false }).send_to(who) {
 ///         log::warn!("the door state did not go out: {e}");
 ///     }
 /// }
@@ -130,7 +130,7 @@ pub(crate) fn signal<S: SignalSpec>(to: Option<SessionId>, payload: &[u8]) -> Re
 /// tell_one(only);
 ///
 /// let raised = take_signals();
-/// // The count first: a drain read straight into a loop passes when empty.
+/// // Examine the count first. A loop on an empty list does no checks, and the test does not find an error.
 /// assert_eq!(raised.len(), 1);
 /// assert_eq!(raised[0].name, "latch");
 /// assert_eq!(raised[0].to, Some(only));
@@ -179,14 +179,13 @@ pub fn take_signals() -> Vec<RaisedSignal> {
 /// ```
 /// use ironlark::server::prelude::*;
 /// use ironlark::testing::{block_on, context, dispatch_signal, take_signals};
-/// # mod protocol { ironlark::protocol!("doctest/protocol.proto"); }
-/// // The mod's own id, "acme:doors" below, is the <author>/<mod> directory it
-/// // installs to.
+/// # mod protocol { ironlark::declares!("doctest/mod.toml"); }
+/// // The name of this mod, `"acme:doors"` below, is the `<author>/<mod>` folder where it is installed.
 /// ironlark::state! {
 ///     static SEEN: Vec<String> = Vec::new();
 /// }
 ///
-/// // The handler takes the payload directly; the source is host-stamped.
+/// // The hook gets the message directly. The host writes the source.
 /// async fn on_opened(_ctx: Context, from: SourceId, fact: protocol::Opened) {
 ///     if resolve::source("acme:doors") == Ok(from) {
 ///         SEEN.with_borrow_mut(|seen| seen.push(fact.name));
@@ -195,8 +194,8 @@ pub fn take_signals() -> Vec<RaisedSignal> {
 ///
 /// protocol::Opened::observe(on_opened);
 ///
-/// // Raising records the bytes; here the test does the delivering.
-/// assert!(signal(&protocol::Opened { name: "front".to_string() }).is_ok());
+/// // `send` records the data. Here, the test gives the signal to the hook.
+/// assert!((protocol::Opened { name: "front".to_string() }).send().is_ok());
 ///
 /// let event = context(Tick::new(30), Tick::new(30));
 /// for raised in take_signals() {
@@ -226,13 +225,13 @@ pub fn take_signals() -> Vec<RaisedSignal> {
 /// - **Nothing is superseded or reordered.** A declaration asking for the
 ///   newest raise to supersede an older one is served by the host, and here
 ///   every delivery the test makes is made.
-pub async fn dispatch_signal<S: SignalSpec>(ctx: Context, source: &str, payload: Vec<u8>) {
+pub async fn dispatch_signal<S: SignalSpec>(context: Context, source: &str, payload: Vec<u8>) {
     let from = match crate::shared::resolve::source(source) {
         Ok(id) => id,
         Err(e) => panic!("test signal from unresolvable source {source}: {e}"),
     };
-    match S::resolved() {
-        Ok(id) => crate::host::dispatch::dispatch_signal(ctx, id, from, payload).await,
+    match crate::protocol::resolved::signal(S::NAME) {
+        Ok(id) => crate::host::dispatch::dispatch_signal(context, id, from, payload).await,
         Err(e) => panic!("test signal on unresolvable name {}: {e}", S::NAME),
     }
 }

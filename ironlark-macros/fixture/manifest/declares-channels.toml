@@ -1,0 +1,5 @@
+# refused: a signal is a message
+[mod]
+version = "0.1.0"
+[declares]
+channels = ["latch"]

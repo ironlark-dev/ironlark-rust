@@ -1,0 +1,10 @@
+# refused: `when`
+[mod]
+version = "0.1.0"
+[[declares.archetype]]
+id = "rover"
+shape.kind = "box"
+shape.size = [1.0, 0.5, 2.0]
+held-inputs = [
+  { input = "ironlark:std/hook/sprint", when = "fast" },
+]

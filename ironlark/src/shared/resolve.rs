@@ -1,132 +1,24 @@
-//! Name to id resolution, one implementation per kind the contract can
-//! resolve. A name resolves once and every hot verb takes the id it answered.
-//! An id is numbered per session, never persisted, and never a save key.
+//! The functions that give the `id` of a name. A mod gets the `id` of a name
+//! one time, and each verb uses the `id`. An `id` is correct only in its
+//! session. Do not keep it after the session.
 //!
-//! A hook has no function here. The declarations mint hook ids and the dispatch
-//! carries one, so there is nothing for a mod to ask by name.
+//! A hook has no function here, because a mod does not get a hook by its name.
 
 use crate::error::Result;
-use crate::ids::{ComponentId, FieldId, RequestId, SignalId, SoundId, SourceId};
+use crate::host::resolve as host;
+use crate::ids::{
+    AnimationId, ArchetypeId, ComponentId, FieldId, ModelId, RequestId, SignalId, SoundId,
+    SourceId, StateId, StateMachineId,
+};
 
-#[cfg(target_arch = "wasm32")]
-mod backend {
-    use crate::bindings::server::ironlark::host::resolve as host;
-    use crate::error::{Error, Result};
-
-    fn map(r: Result<u32, host::Error>) -> Result<u32> {
-        r.map_err(|e| Error::from_wire(e.code, e.message, e.data))
-    }
-
-    pub fn signal(name: &str) -> Result<u32> {
-        map(host::signal(name))
-    }
-    pub fn request(name: &str) -> Result<u32> {
-        map(host::request(name))
-    }
-    pub fn sound(name: &str) -> Result<u32> {
-        map(host::sound(name))
-    }
-    pub fn component(name: &str) -> Result<u32> {
-        map(host::component(name))
-    }
-    pub fn field(component: u32, path: &str) -> Result<u32> {
-        map(host::field(component, path))
-    }
-    pub fn source(name: &str) -> Result<u32> {
-        map(host::source(name))
-    }
+/// The number of a declared signal. Only the SDK uses it, through the `NAME` of the type.
+pub(crate) fn signal(name: &str) -> Result<SignalId> {
+    host::signal(name)
 }
 
-// The native double numbers names deterministically per kind, in first-use
-// order, so dispatch logic is testable without a session.
-#[cfg(not(target_arch = "wasm32"))]
-mod backend {
-    use crate::error::Result;
-    use std::cell::RefCell;
-    use std::collections::HashMap;
-
-    thread_local! {
-        static TABLES: RefCell<HashMap<(&'static str, String), u32>> =
-            RefCell::new(HashMap::new());
-        static NEXT: RefCell<u32> = const { RefCell::new(1) };
-    }
-
-    fn resolve(kind: &'static str, name: &str) -> Result<u32> {
-        TABLES.with(|t| {
-            let mut t = t.borrow_mut();
-            if let Some(id) = t.get(&(kind, name.to_string())) {
-                return Ok(*id);
-            }
-            let id = NEXT.with(|n| {
-                let mut n = n.borrow_mut();
-                let id = *n;
-                *n += 1;
-                id
-            });
-            t.insert((kind, name.to_string()), id);
-            Ok(id)
-        })
-    }
-
-    pub fn signal(name: &str) -> Result<u32> {
-        resolve("signal", name)
-    }
-    pub fn request(name: &str) -> Result<u32> {
-        resolve("request", name)
-    }
-    pub fn sound(name: &str) -> Result<u32> {
-        resolve("sound", name)
-    }
-    pub fn component(name: &str) -> Result<u32> {
-        resolve("component", name)
-    }
-    pub fn field(component: u32, path: &str) -> Result<u32> {
-        resolve("field", &format!("{component}/{path}"))
-    }
-    pub fn source(name: &str) -> Result<u32> {
-        resolve("source", name)
-    }
-}
-
-/// The session's number for a declared signal.
-///
-/// Neither realm's door re-exports it, because no author calls it. A signal is
-/// met as its own payload type — the mod's own, or another mod's imported into
-/// its schema — and [`signal`](crate::server::signal),
-/// [`signal_to`](crate::server::signal_to) and
-/// [`SignalSpec::observe`](crate::protocol::SignalSpec::observe) all take that
-/// type. The name behind it is resolved here, once, on first use, and the answer is kept.
-/// This is where every kind the contract can resolve has one implementation and
-/// one place a refusal is shaped. See [`SignalId`].
-///
-/// # What refuses
-///
-/// A name no enabled mod declares, with
-/// [`UnresolvedName`](crate::ErrorKind::UnresolvedName). The caller's own
-/// declarations are consulted for a bare name, the named owner's for a name
-/// carrying `:`. The same refusal covers a name declared in the other realm and
-/// one declared as a different kind: a session numbers signals in their own
-/// table, so asking for a request's name here is refused rather than answered
-/// with a number that would mean something else.
-pub fn signal(name: &str) -> Result<SignalId> {
-    backend::signal(name).map(SignalId)
-}
-
-/// The session's number for a declared request.
-///
-/// Not re-exported by either door, for the reason [`signal`] gives.
-/// [`request`](crate::client::request) and
-/// [`RequestSpec::respond`](crate::protocol::RequestSpec::respond) are given the
-/// request's own payload type, and the name behind it is resolved here when the
-/// call or the registration first needs it. See [`RequestId`].
-///
-/// # What refuses
-///
-/// A name no enabled mod declares, with
-/// [`UnresolvedName`](crate::ErrorKind::UnresolvedName), and equally a name
-/// that is declared as a signal rather than a request.
-pub fn request(name: &str) -> Result<RequestId> {
-    backend::request(name).map(RequestId)
+/// The number of a declared request. Only the SDK uses it, through the `NAME` of the type.
+pub(crate) fn request(name: &str) -> Result<RequestId> {
+    host::request(name)
 }
 
 /// The session's number for a sound, from the name a declaration gives it.
@@ -164,13 +56,13 @@ pub fn request(name: &str) -> Result<RequestId> {
 /// ```
 /// use ironlark::server::prelude::*;
 ///
-/// // The cell that keeps the answer for the rest of the session.
+/// // The `State` value that keeps the `id` for all of the session.
 /// ironlark::state! {
 ///     static ALARM: Option<SoundId> = None;
 /// }
 ///
-/// // The name is another mod's, spelled in full: its author, its mod, the
-/// // kind, and the name that mod declared under `sounds` in its own mod.toml.
+/// // The full name of a sound of a different mod. It has the author, the mod, the
+/// // type, and the name from `sounds` in the `mod.toml` of that mod.
 /// async fn sound_the_alarm() {
 ///     let id = match ALARM.get() {
 ///         Some(id) => id,
@@ -193,13 +85,185 @@ pub fn request(name: &str) -> Result<RequestId> {
 ///
 /// # What refuses
 ///
-/// [`UnresolvedName`](crate::ErrorKind::UnresolvedName), when nobody declares
+/// [`NotDeclared`](crate::ErrorKind::NotDeclared), when nobody declares
 /// the name. This mod naming a sound absent from its own `[declares]` sounds
 /// is one case, naming another mod's sound that mod does not declare is the
 /// other, and the message says which. An undeclared sound dies here, by name,
 /// instead of playing as silence nobody can account for.
 pub fn sound(name: &str) -> Result<SoundId> {
-    backend::sound(name).map(SoundId)
+    host::sound(name)
+}
+
+/// The session's number for a declared model, named by its `id` for this mod's
+/// own or `author:mod/model/<id>` for another mod's.
+///
+/// A mod's own models arrive as the items `declares!` mints, which resolve
+/// themselves once, so this is for a name this manifest cannot know. See
+/// [`ModelId`].
+///
+/// ```
+/// use ironlark::server::prelude::*;
+///
+/// // The mod finds it one time in `init` and keeps it. The `id` is `Copy`.
+/// ironlark::state! {
+///     static HAT: Option<ModelId> = None;
+/// }
+///
+/// fn learn_the_hat() {
+///     match resolve::model("author:mod/model/hat") {
+///         Ok(id) => HAT.set(Some(id)),
+///         Err(e) => log::error!("this session names no such model: {e}"),
+///     }
+/// }
+/// ```
+///
+/// # What refuses
+///
+/// A name no `[[declares.model]]` block of an enabled mod declares, with
+/// [`NotDeclared`](crate::ErrorKind::NotDeclared).
+pub fn model(name: &str) -> Result<ModelId> {
+    host::model(name)
+}
+
+/// The session's number for a declared animation, named by its block's `id`
+/// for this mod's own or `author:mod/animation/<id>` for another mod's.
+///
+/// A mod's own animations arrive as the items `declares!` mints, which resolve
+/// themselves once, so this is for a name this manifest cannot know. See
+/// [`AnimationId`].
+///
+/// ```
+/// use ironlark::server::prelude::*;
+///
+/// // The mod finds it one time in `init` and keeps it. The `id` is `Copy`.
+/// ironlark::state! {
+///     static WAVE: Option<AnimationId> = None;
+/// }
+///
+/// fn learn_the_wave() {
+///     match resolve::animation("author:mod/animation/wave") {
+///         Ok(id) => WAVE.set(Some(id)),
+///         Err(e) => log::error!("this session names no such animation: {e}"),
+///     }
+/// }
+/// ```
+///
+/// # What refuses
+///
+/// A name no `[[declares.animation]]` block of an enabled mod declares, with
+/// [`NotDeclared`](crate::ErrorKind::NotDeclared).
+pub fn animation(name: &str) -> Result<AnimationId> {
+    host::animation(name)
+}
+
+/// The session's number for a declared archetype, named by its `id` for this
+/// mod's own or `author:mod/archetype/<id>` for another mod's.
+///
+/// A mod's own archetypes arrive as the items `declares!` mints, which resolve
+/// themselves once, so this is for an archetype this manifest cannot know:
+/// another mod's, or one settled at run time. The answer is what
+/// [`Entity::spawn`](crate::Entity::spawn) takes. See [`ArchetypeId`].
+///
+/// ```
+/// use ironlark::server::prelude::*;
+///
+/// // The mod finds it one time in `init` and keeps it. The `id` is `Copy`.
+/// ironlark::state! {
+///     static CRATE: Option<ArchetypeId> = None;
+/// }
+///
+/// fn learn_the_crate() {
+///     match resolve::archetype("author:mod/archetype/crate") {
+///         Ok(id) => CRATE.set(Some(id)),
+///         Err(e) => log::error!("this session names no such archetype: {e}"),
+///     }
+/// }
+/// ```
+///
+/// # What refuses
+///
+/// A name no `[[declares.archetype]]` block of an enabled mod declares, with
+/// [`NotDeclared`](crate::ErrorKind::NotDeclared). A bare name is always
+/// this mod's own.
+pub fn archetype(name: &str) -> Result<ArchetypeId> {
+    host::archetype(name)
+}
+
+/// The session's number for a declared state machine, named by its block's
+/// `id` for this mod's own or `author:mod/state-machine/<id>` for another
+/// mod's.
+///
+/// A mod's own machines arrive as the enums `declares!` mints, which resolve
+/// themselves once, so this is for a machine this manifest cannot know. The
+/// answer is what [`state`] numbers a state under and what
+/// [`Entity::current_state_of`](crate::Entity::current_state_of)
+/// reads. See [`StateMachineId`].
+///
+/// ```
+/// use ironlark::server::prelude::*;
+///
+/// // The mod finds it one time in `init` and keeps it. The `id` is `Copy`.
+/// ironlark::state! {
+///     static LID: Option<StateMachineId> = None;
+/// }
+///
+/// fn learn_the_lid() {
+///     match resolve::state_machine("author:mod/state-machine/lid") {
+///         Ok(id) => LID.set(Some(id)),
+///         Err(e) => log::error!("this session names no such state machine: {e}"),
+///     }
+/// }
+/// ```
+///
+/// # What refuses
+///
+/// A name no `[[declares.state-machine]]` block of an enabled mod declares,
+/// with [`NotDeclared`](crate::ErrorKind::NotDeclared). A bare name is
+/// always this mod's own.
+pub fn state_machine(name: &str) -> Result<StateMachineId> {
+    host::state_machine(name)
+}
+
+/// The session's number for one state of a resolved state machine, by the
+/// name its block writes in `states`.
+///
+/// The machine is a [`StateMachineId`] from [`state_machine`], because a state
+/// is named within its machine and the same name in two machines is two
+/// states. The answer is what
+/// [`Entity::enter_state`](crate::Entity::enter_state) takes. See
+/// [`StateId`].
+///
+/// ```
+/// use ironlark::server::prelude::*;
+///
+/// // The mod finds it one time in `init` and keeps it. The `id` is `Copy`.
+/// ironlark::state! {
+///     static OPENING: Option<StateId> = None;
+/// }
+///
+/// fn learn_opening() {
+///     let lid = match resolve::state_machine("author:mod/state-machine/lid") {
+///         Ok(lid) => lid,
+///         Err(e) => {
+///             log::error!("this session names no such state machine: {e}");
+///             return;
+///         }
+///     };
+///     match resolve::state(lid, "opening") {
+///         Ok(id) => OPENING.set(Some(id)),
+///         Err(e) => log::error!("the lid has no such state: {e}"),
+///     }
+/// }
+/// ```
+///
+/// # What refuses
+///
+/// A state the machine's block does not write, with
+/// [`NotDeclared`](crate::ErrorKind::NotDeclared), the message listing
+/// the states it does write. A machine id this session never gave refuses the
+/// same way.
+pub fn state(state_machine: StateMachineId, name: &str) -> Result<StateId> {
+    host::state(state_machine, name)
 }
 
 /// The session's number for a host-published accessible component.
@@ -211,9 +275,9 @@ pub fn sound(name: &str) -> Result<SoundId> {
 /// reaching further into the world.
 ///
 /// This is the long way round, and it is the way to a row that has no verb of
-/// its own. The typed helpers on [`Entity`](crate::server::Entity), among them
-/// [`set_label`](crate::server::Entity::set_label) and
-/// [`set_base_color`](crate::server::Entity::set_base_color), resolve these
+/// its own. The typed helpers on [`Entity`](crate::Entity), among them
+/// [`set_label`](crate::Entity::set_label) and
+/// [`set_base_color`](crate::Entity::set_base_color), resolve these
 /// same rows once internally, so a mod writing a row one of them covers never
 /// names the component itself. Resolve one by hand when assembling a
 /// [`Field`](crate::server::Field) for a row those helpers do not cover.
@@ -226,24 +290,21 @@ pub fn sound(name: &str) -> Result<SoundId> {
 /// under it. See [`ComponentId`].
 ///
 /// ```
-/// // The prelude mints ServerMod, ComponentId and the resolve module.
+/// // This line imports `ComponentId` and `resolve`.
 /// use ironlark::server::prelude::*;
 ///
-/// // One crossing into the host for the session, not one per write.
+/// // One look-up in the host for the session, and not one for each write.
 /// ironlark::state! {
 ///     static MATERIAL: Option<ComponentId> = None;
 /// }
 ///
-/// struct Doorman;
+/// ironlark::server::hooks!(init);
 ///
-/// impl ServerMod for Doorman {
-///     async fn init() {
-///         // `material` is a row the host publishes. A name outside the
-///         // published set is what refuses here.
-///         match resolve::component("material") {
-///             Ok(row) => MATERIAL.set(Some(row)),
-///             Err(e) => log::error!("this session publishes no material row: {e}"),
-///         }
+/// async fn init() {
+///     // The host gives the row `material`. Here, a name that the host does not give causes an error.
+///     match resolve::component("material") {
+///         Ok(row) => MATERIAL.set(Some(row)),
+///         Err(e) => log::error!("this session publishes no material row: {e}"),
 ///     }
 /// }
 /// ```
@@ -251,15 +312,15 @@ pub fn sound(name: &str) -> Result<SoundId> {
 /// # What refuses
 ///
 /// A name outside the published set, with
-/// [`UnresolvedName`](crate::ErrorKind::UnresolvedName) saying it is not an
+/// [`NotDeclared`](crate::ErrorKind::NotDeclared) saying it is not an
 /// accessible component.
 pub fn component(name: &str) -> Result<ComponentId> {
-    backend::component(name).map(ComponentId)
+    host::component(name)
 }
 
 /// The session's number for one dotted path inside one component.
 ///
-/// `"translation"` within `transform`, `"base_color"` within `material`. The
+/// `"translation"` within `transform`, `"color"` within `material`. The
 /// pairing is what is numbered. The same path under a different component is a
 /// different id, and passing one to a call that names another component is
 /// refused rather than written into the wrong row. Carry the answer in a
@@ -269,32 +330,29 @@ pub fn component(name: &str) -> Result<ComponentId> {
 /// number for a string, minted the first time it is asked for, and whether the
 /// world has such a field is judged when the field is first used. So a
 /// misspelt path resolves happily and then refuses at the first
-/// [`set_component`](crate::server::Entity::set_component). See [`FieldId`].
+/// [`set_component`](crate::Entity::set_component). See [`FieldId`].
 ///
 /// ```
-/// // The prelude mints ServerMod, ComponentId, FieldId and the resolve
-/// // module.
+/// // This line imports `ComponentId`, `FieldId` and `resolve`.
 /// use ironlark::server::prelude::*;
 ///
-/// // The row and the path under it, kept together: a path is numbered under
-/// // one component and means nothing under another.
+/// // The row and the path in it, kept together. The number of a path is correct
+/// // only in one component. In a different component, it has no meaning.
 /// ironlark::state! {
 ///     static EMISSIVE: Option<(ComponentId, FieldId)> = None;
 /// }
 ///
-/// struct Doorman;
+/// ironlark::server::hooks!(init);
 ///
-/// impl ServerMod for Doorman {
-///     async fn init() {
-///         // `material` is a row the host publishes, `emissive` a path in it.
-///         let Ok(row) = resolve::component("material") else {
-///             log::error!("this session publishes no material row");
-///             return;
-///         };
-///         match resolve::field(row, "emissive") {
-///             Ok(path) => EMISSIVE.set(Some((row, path))),
-///             Err(e) => log::error!("the session's path table refused: {e}"),
-///         }
+/// async fn init() {
+///     // The host gives the row `material`, and `emissive` is a path in it.
+///     let Ok(row) = resolve::component("material") else {
+///         log::error!("this session publishes no material row");
+///         return;
+///     };
+///     match resolve::field(row, "emissive") {
+///         Ok(path) => EMISSIVE.set(Some((row, path))),
+///         Err(e) => log::error!("the session's path table refused: {e}"),
 ///     }
 /// }
 /// ```
@@ -302,7 +360,7 @@ pub fn component(name: &str) -> Result<ComponentId> {
 /// # What refuses
 ///
 /// A component id that names no accessible row, with
-/// [`UnresolvedName`](crate::ErrorKind::UnresolvedName). Beyond that, the
+/// [`NotDeclared`](crate::ErrorKind::NotDeclared). Beyond that, the
 /// session caps how many distinct paths it has minted. Paths come from mod
 /// code, so the cap bounds what a mod minting garbage can grow the table to,
 /// and meeting it answers [`TooLarge`](crate::ErrorKind::TooLarge) saying the
@@ -311,7 +369,7 @@ pub fn component(name: &str) -> Result<ComponentId> {
 /// by construction. Resolving inside a per-tick loop is what eventually meets
 /// it.
 pub fn field(component: ComponentId, path: &str) -> Result<FieldId> {
-    backend::field(component.0, path).map(FieldId)
+    host::field(component, path)
 }
 
 /// The session's number for an enabled mod, from its full id `"author:mod"`.
@@ -337,28 +395,26 @@ pub fn field(component: ComponentId, path: &str) -> Result<FieldId> {
 ///
 /// ```
 /// use ironlark::server::prelude::*;
-/// # mod protocol { ironlark::protocol!("doctest/protocol.proto"); }
-/// // `protocol` is generated from the mod's own protocol.proto; `Opened` is
-/// // the payload type, and its one option line is the declaration.
+/// # mod protocol { ironlark::declares!("doctest/mod.toml"); }
+/// // The SDK makes `protocol` from the `protocol.proto` file of the mod. `Opened` is
+/// // the message type, and its one `option` line declares the signal.
 /// ironlark::state! {
 ///     static ARENA: Option<SourceId> = None;
 /// }
 ///
-/// struct Doorman;
+/// ironlark::server::hooks!(init);
 ///
-/// impl ServerMod for Doorman {
-///     async fn init() {
-///         // A full mod id: its author, then its mod.
-///         match resolve::source("author:arena") {
-///             Ok(id) => ARENA.set(Some(id)),
-///             Err(e) => log::error!("arena is not in this session: {e}"),
-///         }
-///         protocol::Opened::observe(on_open);
+/// async fn init() {
+///     // The full name of a mod: its author, then its mod.
+///     match resolve::source("author:arena") {
+///         Ok(id) => ARENA.set(Some(id)),
+///         Err(e) => log::error!("arena is not in this session: {e}"),
 ///     }
+///     protocol::Opened::observe(on_open);
 /// }
 ///
-/// // The host stamps `from`, and the raiser cannot forge it. One integer
-/// // compare decides whether this command is obeyed.
+/// // The host writes `from`, and the mod that sent the signal cannot change it. One
+/// // compare of two numbers tells if this mod obeys the command.
 /// async fn on_open(_ctx: Context, from: SourceId, fact: protocol::Opened) {
 ///     if ARENA.get() != Some(from) {
 ///         log::warn!("not the arena's door to report: {}", fact.name);
@@ -371,12 +427,17 @@ pub fn field(component: ComponentId, path: &str) -> Result<FieldId> {
 /// # What refuses
 ///
 /// A mod the session did not enable, with
-/// [`UnresolvedName`](crate::ErrorKind::UnresolvedName). That is the honest
+/// [`NotDeclared`](crate::ErrorKind::NotDeclared). That is the honest
 /// answer rather than a placeholder id, because a mod that is not here raises
 /// nothing to compare against. A mod that cannot work without another one says
-/// so in its manifest's `[needs]`, and an unsatisfied need refuses the whole
-/// session by name rather than leaving this call to refuse once the session is
-/// already running.
+/// so in a `[[needs]]` block of its manifest, and an unsatisfied need refuses
+/// the whole session by name rather than leaving this call to refuse once the
+/// session is already running.
 pub fn source(name: &str) -> Result<SourceId> {
-    backend::source(name).map(SourceId)
+    host::source(name)
+}
+
+/// The number of the mod that uses the SDK. [`SourceId::own`] keeps it after the first use.
+pub(crate) fn own_source() -> Result<SourceId> {
+    host::own_source()
 }

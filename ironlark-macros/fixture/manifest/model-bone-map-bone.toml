@@ -1,0 +1,8 @@
+# refused: write bones = [ { bone = "<bone>", original =
+[mod]
+version = "0.1.0"
+[[declares.model]]
+id = "door"
+file.path = "door.glb"
+rig-spec = "hinge"
+bone-map.bone.leaf = "Leaf"

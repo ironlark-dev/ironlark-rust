@@ -2,7 +2,7 @@
 //! works in the mod and in its dependencies. Installed by the export glue
 //! before `init`.
 
-use log::{Level, LevelFilter, Log, Metadata, Record};
+use log::{LevelFilter, Log, Metadata, Record};
 use std::cell::RefCell;
 use std::fmt::Write as _;
 
@@ -26,29 +26,11 @@ impl Log for Bridge {
             buffer.clear();
             let _ = write!(buffer, "<a Display impl failed while logging>");
         }
-        emit(record.level(), &buffer);
+        super::log::emit(record.level(), &buffer);
         BUFFER.with(|b| b.replace(buffer));
     }
 
     fn flush(&self) {}
-}
-
-#[cfg(target_arch = "wasm32")]
-fn emit(level: Level, msg: &str) {
-    use crate::bindings::server::ironlark::host::log as host;
-    let lvl = match level {
-        Level::Trace => host::Level::Trace,
-        Level::Debug => host::Level::Debug,
-        Level::Info => host::Level::Info,
-        Level::Warn => host::Level::Warn,
-        Level::Error => host::Level::Error,
-    };
-    host::log(lvl, msg);
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn emit(level: Level, msg: &str) {
-    crate::testing::record_log(level, msg);
 }
 
 static BRIDGE: Bridge = Bridge;
